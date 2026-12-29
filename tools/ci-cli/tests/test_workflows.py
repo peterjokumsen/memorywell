@@ -186,6 +186,7 @@ class WorkflowContractTests(unittest.TestCase):
                 "ci.yml",
                 "e2e.yml",
                 "nightly-e2e.yml",
+                "performance-benchmark.yml",
                 "publish-pr-screenshot-report.yml",
                 "release.yml",
                 "sonar.yml",
@@ -347,6 +348,42 @@ class WorkflowContractTests(unittest.TestCase):
         for name, block in pages_entries:
             self.assertEqual(block["cancel-in-progress"], "false", name)
 
+    def test_performance_benchmark_workflow_is_manual_private_and_read_only(self):
+        text = (WORKFLOWS / "performance-benchmark.yml").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("name: performance-benchmark\n"))
+        self.assertIn("workflow_dispatch:", text)
+        for forbidden in [
+            "\n  pull_request:",
+            "\n  push:",
+            "  schedule:",
+            "pages: write",
+            "id-token: write",
+            "gh-pages",
+            "deploy-pages",
+            "pull_request_target",
+            "contents: write",
+        ]:
+            self.assertNotIn(forbidden, text)
+        for expected in [
+            "permissions:\n  contents: read",
+            "runs-on: ubuntu-24.04",
+            "uses: ./.github/actions/setup-native-toolchain",
+            "playwright: 'true'",
+            "pnpm exec nx run web-perf:perf",
+            "PERF_AUTH_STORAGE_STATE_JSON",
+            "retention-days: 3",
+            "Remove temporary authentication state",
+            "if: always()",
+            "if-no-files-found: warn",
+            "dist/performance/**/report.json",
+            "dist/performance/**/summary.md",
+            "dist/performance/**/index.html",
+        ]:
+            self.assertIn(expected, text)
+        self.assertIn("concurrency:\n  group: performance-benchmark-", text)
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertNotIn("continue-on-error", text)
+
     def test_all_ci_jobs_run_native_on_pinned_ubuntu(self):
         self.assertFalse((ROOT / ".github" / "actions" / "setup-workspace").exists())
         self.assertFalse((ROOT / ".github" / "actions" / "build-workspace-image").exists())
@@ -355,6 +392,7 @@ class WorkflowContractTests(unittest.TestCase):
             "ci.yml",
             "e2e.yml",
             "nightly-e2e.yml",
+            "performance-benchmark.yml",
             "publish-pr-screenshot-report.yml",
             "release.yml",
             "sonar.yml",

@@ -149,7 +149,9 @@ describe('theme contrast and shared consumption', () => {
 
   it('has host and every remote consume the shared theme without competing palettes', () => {
     const appDir = new URL('../../../apps/', import.meta.url);
-    const apps = readdirSync(appDir).filter((name) => name.startsWith('web-'));
+    const apps = readdirSync(appDir).filter(
+      (name) => name.startsWith('web-') && name !== 'web-perf',
+    );
     expect(apps.length).toBeGreaterThanOrEqual(8);
     for (const app of apps) {
       const stylePath = join(appDir.pathname, app, 'src', 'styles.scss');

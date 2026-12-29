@@ -1,0 +1,113 @@
+name: performance-benchmark
+
+# Manual-only, opt-in benchmark against an already-deployed dev URL.
+# Never runs in required CI, nightly or scheduled automation; never provisions
+# or deploys resources and never publishes reports.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Explicit HTTPS base URL of the already-deployed dev app'
+        required: true
+        type: string
+      deployment_revision:
+        description: 'Confirmed deployed commit SHA (7-40 hex), if known'
+        required: false
+        type: string
+        default: ''
+      repetitions:
+        description: 'Bounded repetitions for cold and warm cohorts (1-10)'
+        required: false
+        type: string
+        default: '3'
+      idle_wait_seconds:
+        description: 'Idle wait before idle-first requests (0-300 seconds)'
+        required: false
+        type: string
+        default: '60'
+      use_authenticated:
+        description: 'Opt in to authenticated dashboard journeys using owner-provided PERF_AUTH_STORAGE_STATE_JSON'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-benchmark-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NX_NO_CLOUD: 'true'
+  NX_CLOUD_ENABLED: 'false'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  benchmark:
+    name: Deployed dev performance benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up native benchmark toolchain
+        uses: ./.github/actions/setup-native-toolchain
+        with:
+          node: 'true'
+          install-node-deps: 'true'
+          playwright: 'true'
+
+      - name: Prepare optional authenticated storage state
+        if: ${{ inputs.use_authenticated == true }}
+        env:
+          AUTH_STATE_JSON: ${{ secrets.PERF_AUTH_STORAGE_STATE_JSON }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AUTH_STATE_JSON:-}" ]]; then
+            echo "::error::use_authenticated requested but PERF_AUTH_STORAGE_STATE_JSON is not configured."
+            exit 1
+          fi
+          auth_dir="$RUNNER_TEMP/mw-perf-auth"
+          mkdir -p "$auth_dir"
+          chmod 700 "$auth_dir"
+          printf '%s' "$AUTH_STATE_JSON" > "$auth_dir/storage-state.json"
+          chmod 600 "$auth_dir/storage-state.json"
+          echo "PERF_AUTH_STORAGE_STATE=$auth_dir/storage-state.json" >> "$GITHUB_ENV"
+
+      - name: Run opt-in deployed performance benchmark
+        env:
+          PERF_BASE_URL: ${{ inputs.base_url }}
+          PERF_DEPLOYMENT_REVISION: ${{ inputs.deployment_revision }}
+          PERF_DEPLOYMENT_ENVIRONMENT: dev
+          PERF_REPETITIONS: ${{ inputs.repetitions }}
+          PERF_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}
+          IDLE_WAIT_SECONDS: ${{ inputs.idle_wait_seconds }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$IDLE_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+            echo "::error::idle_wait_seconds must be an integer between 0 and 300."
+            exit 1
+          fi
+          export PERF_IDLE_WAIT_MS=$((IDLE_WAIT_SECONDS * 1000))
+          pnpm exec nx run web-perf:perf
+
+      - name: Remove temporary authentication state
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mw-perf-auth"
+
+      - name: Upload private short-retention performance report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: deployed-performance-report-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 3
+          path: |
+            dist/performance/**/report.json
+            dist/performance/**/summary.md
+            dist/performance/**/index.html

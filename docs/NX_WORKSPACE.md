@@ -8,6 +8,7 @@ workspace tooling alongside them.
 
 The current project list is:
 
+- `web-perf` — opt-in deployed-performance Playwright harness in `apps/web-perf` (`perf`, offline `test`/`test:coverage`; see [`PERFORMANCE.md`](PERFORMANCE.md))
 - `web-shell` — Angular 22 Native Federation host in `apps/web-shell`
 - `web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`, `web-admin`, `web-admin-invite-claim` — Angular 22 remote micro-frontends in `apps/web-*`
 - `@memorywell/ts-lib-api-types`, `ts-lib-domain`, `ts-lib-api-client`, `web-lib-auth`, `web-lib-ui` — shared libraries in `libs/`

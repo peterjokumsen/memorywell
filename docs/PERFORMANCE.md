@@ -1,0 +1,192 @@
+# Deployed dev performance benchmark
+
+`apps/web-perf` is an opt-in Playwright project for measuring the
+already-deployed dev app without provisioning, deploying, mutating data or
+adding required CI work. The harness is intentionally separate from the normal
+`E2E` tests and from the mandatory `Required`/Sonar checks.
+
+## Cost and safety guardrails
+
+- Benchmark only an existing deployed dev URL. No staging provisioning, Azure
+  configuration change, always-ready instance, paid monitoring service,
+  persistent keep-alive or synthetic traffic loop is added.
+- The harness performs low-rate, read-only GET navigations and fails a run if
+  any non-read-only request is observed. It never calls login, invite claim or
+  AI endpoints.
+- Repetitions and timeouts are bounded (`PERF_REPETITIONS` 1–10,
+  `PERF_IDLE_WAIT_MS` 0–300000, navigation timeout 1–120 seconds).
+- Reports contain sanitized paths and aggregate metrics only. Request/response
+  bodies, cookies, authorization headers, query strings, opaque IDs, tokens,
+  credentials and raw auth state are never written. Playwright traces,
+  screenshots, video and HAR capture are disabled.
+- Authenticated benchmarking requires an explicit owner-provided Playwright
+  storage state outside the repository. Never commit auth state; the manual
+  workflow accepts it only through the optional
+  `PERF_AUTH_STORAGE_STATE_JSON` secret and deletes the temporary copy before
+  artifacts are uploaded.
+- Manual workflow artifacts are private to the repository and retained for 3
+  days. Reports are not published to Pages and no scheduled/nightly job runs
+  the live benchmark.
+
+## Local run
+
+```sh
+PERF_BASE_URL=https://thankful-desert-0815f2403.6.azurestaticapps.net \
+PERF_RUN_ID=baseline-dev \
+PERF_DEPLOYMENT_REVISION=<confirmed-7-40-char-sha> \
+PERF_REPETITIONS=3 \
+PERF_IDLE_WAIT_MS=60000 \
+pnpm exec nx run web-perf:perf
+```
+
+- `PERF_BASE_URL` is required and must be an explicit HTTPS origin root.
+- Optional authenticated run (state file must live outside this repository):
+
+```sh
+PERF_BASE_URL=https://<dev-host> \
+PERF_AUTH_STORAGE_STATE=/secure/path/playwright-state.json \
+PERF_RUN_ID=auth-dev \
+pnpm exec nx run web-perf:perf
+```
+
+- Reports are written under `dist/performance/<run-id>/`: `report.json`
+  (machine-readable), `summary.md` (concise summary), `index.html`
+  (self-contained HTML) and `playwright-report/` (Playwright HTML report).
+  Per-sample sanitized JSON lives under `samples/` during the run and is
+  collected into `report.json`; raw auth state is never copied.
+- Run the unit/fixture checks offline with `pnpm exec nx run web-perf:test` or
+  `pnpm exec nx run web-perf:test:coverage`. They never call the live app and
+  are part of normal affected validation.
+
+## Cohorts, journeys and metrics
+
+The same browser (Chromium, 1280×800), location, network and dataset must be
+used for comparable before/after runs. Record any deviation.
+
+Journeys:
+
+- `public-landing` — guest `/` load (default/safe public path).
+- `authenticated-dashboard` — direct `/dashboard` load when auth state is
+  supplied.
+- `authenticated-navigation` — authenticated `/` shell then SPA navigation to
+  Dashboard when auth state is supplied.
+
+Cohorts:
+
+- `cold` — fresh browser context per repetition, empty cache.
+- `warm` — one context prewarmed once, then repeated measured navigations.
+- `idle-first` — wait `PERF_IDLE_WAIT_MS` with no requests before the first
+  navigation. This is **not** treated as a verified cold worker start unless
+  matched telemetry includes cold-start/restart indicators; the report records
+  `verifiedColdWorker: null` when unknown.
+
+Captured metrics:
+
+- Navigation TTFB (document journeys), FCP, LCP, CLS, shell-visible,
+  content-ready and data-ready timings; load event and resource cache hits.
+- Per-request sanitized path, method, resource type, status, duration/wait/
+  receive timing, response bytes, cache-control, service-worker flag and
+  validated W3C trace ID (no headers or bodies).
+- Request count, transfer bytes, distinct remote origins, HTTP/console/page
+  errors as sanitized categories.
+- Optional telemetry export summary correlated by W3C trace ID and deployment
+  revision: per-role duration/failures, Cosmos call count, request charge (RU),
+  throttling, failures and explicit cold-start spans.
+
+## Optional Azure telemetry export
+
+The harness does not query Azure directly and creates no credentials or new
+monitoring resources. When existing Application Insights/Log Analytics access
+is available, export sanitized spans to a JSON file outside the repository (or
+supply only its local path) and set `PERF_TELEMETRY_FILE`. Example input:
+
+```json
+{
+  "source": "application-insights",
+  "deploymentRevision": "abcdef1234567",
+  "spans": [
+    {
+      "traceId": "0123456789abcdef0123456789abcdef",
+      "role": "memorywell-bff",
+      "name": "GET /api/session",
+      "durationMs": 120,
+      "success": true,
+      "statusCode": "200",
+      "coldStart": true
+    },
+    {
+      "traceId": "0123456789abcdef0123456789abcdef",
+      "role": "memorywell-bff",
+      "type": "Azure Cosmos DB",
+      "name": "Cosmos read",
+      "durationMs": 40,
+      "success": true,
+      "requestCharge": 2.5,
+      "throttled": false
+    }
+  ]
+}
+```
+
+Only whitelisted fields are read. Unknown/sensitive keys (tokens, prompts,
+content, aliases, emails, cookies) are ignored; reports include only aggregate
+role/Cosmos/cold-start/deployment summaries. If telemetry is unavailable or the
+file is missing/invalid, the report explicitly records `unavailable` and leaves
+cold-worker/RU conclusions unverified rather than inventing results.
+
+Existing read-only KQL approaches can query Application Insights
+`requests`/`dependencies`/`traces` by `operation_Id` (W3C trace ID from the
+browser `traceparent` header) around the run window, then project only the
+fields above. Keep raw exports outside the repository and out of artifacts.
+
+## Reported budgets
+
+Suggested budgets are evaluated on p95 values in the report and remain
+explicit when unmet or unavailable:
+
+| Budget                      | Metric                                          | Initial target |
+| --------------------------- | ----------------------------------------------- | -------------- |
+| `initial-visible-content`   | Public landing FCP (cold + warm samples)        | < 1500 ms      |
+| `landing-lcp`               | Public landing LCP (cold + warm samples)        | < 2500 ms      |
+| `warm-api-p95`              | Warm cohort `/api/**` request duration          | < 500 ms       |
+| `warm-dashboard-data-ready` | Warm authenticated dashboard time to data-ready | < 2000 ms      |
+
+Cold/idle-first data is reported separately. Percentiles are descriptive and
+flagged when `n < 5`; do not treat small-sample p95 as a stable regression
+gate. The offline unit tests cover report/config/parser fixtures only; they do
+not introduce timing-sensitive CI gates.
+
+## Manual workflow
+
+`.github/workflows/performance-benchmark.yml` is manual-only
+(`workflow_dispatch`). Inputs are the HTTPS `base_url`, optional confirmed
+`deployment_revision`, bounded `repetitions`, `idle_wait_seconds`, and explicit
+`use_authenticated` opt-in. Public runs need no secrets. Authenticated runs
+require the owner-provided `PERF_AUTH_STORAGE_STATE_JSON` secret; the state is
+written only to `$RUNNER_TEMP`, removed in an `always()` step, and never
+uploaded. The workflow uploads only the three report files with 3-day
+retention; it does not publish Pages or grant deployment permissions.
+
+## Baseline / after report template
+
+Record only observed values and identify unavailable fields explicitly.
+
+| Field                                                         | Baseline | After |
+| ------------------------------------------------------------- | -------- | ----- |
+| Run ID / date / location                                      |          |       |
+| Base origin / deployment revision / region                    |          |       |
+| Browser, viewport, network, dataset                           |          |       |
+| Repetitions / idle wait                                       |          |       |
+| Public cold/warm TTFF/FCP/LCP/CLS                             |          |       |
+| Public shell/content/data-ready                               |          |       |
+| Authenticated dashboard cold/warm data-ready                  |          |       |
+| Warm API p50/p95, request count, bytes, cache hits            |          |       |
+| BFF/Cosmos telemetry matched spans, Cosmos calls/RU/throttled |          |       |
+| Cold-start evidence and limitations                           |          |       |
+| Budget results                                                |          |       |
+
+Measured results are tied to exact run reports; source review estimates,
+unverified live telemetry and unexecuted authenticated runs must be labeled as
+such. See [`performance/baseline-2026-12-29-public.md`](performance/baseline-2026-12-29-public.md)
+and the #522 issue for the current baseline/after evidence record and cost
+guardrails (`#237`/`#239`).
