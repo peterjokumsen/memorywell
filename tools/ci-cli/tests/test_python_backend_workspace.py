@@ -39,7 +39,7 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
             self.assertIn("azure-functions", " ".join(project["project"]["dependencies"]))
         core = _load_toml(BACKENDS / "core" / "pyproject.toml")
         deps = " ".join(core["project"]["dependencies"])
-        for expected in ("azure-identity", "azure-cosmos", "azure-storage-blob", "opentelemetry"):
+        for expected in ("azure-identity", "azure-cosmos", "azure-storage-blob", "opentelemetry", "PyJWT"):
             self.assertIn(expected, deps)
 
     def test_quality_tooling_configuration_and_toolchain_action(self):

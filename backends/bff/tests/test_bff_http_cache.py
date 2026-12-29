@@ -4,7 +4,10 @@ from memorywell_bff.store import InMemoryBffCosmosStore
 
 
 async def test_api_responses_default_to_no_store_cache_control() -> None:
-    app = create_bff_application({}, store=InMemoryBffCosmosStore())
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=InMemoryBffCosmosStore(),
+    )
 
     session = await app.handlers.session_handler(
         BffHttpRequest("GET", "https://example.test/api/session")

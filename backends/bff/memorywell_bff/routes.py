@@ -79,6 +79,12 @@ ROUTE_TABLE: tuple[RouteDefinition, ...] = (
         ("POST", "OPTIONS"),
     ),
     RouteDefinition("review_report", "review/report", ("POST", "OPTIONS")),
+    RouteDefinition("integration_grants_collection", "v1/grants", ("GET", "POST", "OPTIONS")),
+    RouteDefinition(
+        "integration_grant_revoke",
+        "v1/grants/{id}/revoke",
+        ("POST", "OPTIONS"),
+    ),
     RouteDefinition("uploads", "uploads", ("POST", "OPTIONS")),
     RouteDefinition("media_item", "media/{memoryId}", ("GET", "OPTIONS")),
     RouteDefinition("health", "health", ("GET", "OPTIONS")),

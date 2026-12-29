@@ -110,6 +110,10 @@ class DocumentContainers:
         "transcripts": _CHRONICLE_ID_PATH,
         "flags": _CHRONICLE_ID_PATH,
         "aliasHistory": _CHRONICLE_ID_PATH,
+        "integrationGrants": "/userId",
+        "auditEvents": _HOUSEHOLD_ID_PATH,
+        "idempotencyKeys": "/userId",
+        "rateLimits": "/id",
     }
 
     @staticmethod

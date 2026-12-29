@@ -12,6 +12,7 @@ from memorywell_core.config import Settings
 from memorywell_core.invites import InviteClaimRateLimiter
 from memorywell_core.security import CorsPolicySettings
 
+from .auth import BffAuthentication
 from .authorization import BffAuthorizationService
 from .crud import BffCrudService
 from .http import BffCorsPolicy, BffHandlers
@@ -60,6 +61,8 @@ class BffApplication:
     legacy: BffLegacyMemoryService
     invite_claims: Any
     memory_writer: Any
+    authentication: BffAuthentication
+    integrations: Any
 
 
 def _memory_repository(store: Any) -> Any:
@@ -123,6 +126,7 @@ def create_bff_application(
     memory_writer: Any | None = None,
     media_store: Any | None = None,
     now: Any | None = None,
+    authentication: Any | None = None,
 ) -> BffApplication:
     config = settings if isinstance(settings, Settings) else Settings(settings)
     if store is None:
@@ -139,6 +143,14 @@ def create_bff_application(
     upload = LazyBffService(lambda: _upload_service(authorization, media_storage, store))
     media = LazyBffService(lambda: _media_service(store, authorization, media_storage))
     legacy = BffLegacyMemoryService(crud)
+    resolved_authentication: BffAuthentication = (
+        authentication
+        if isinstance(authentication, BffAuthentication)
+        else BffAuthentication.from_settings(config)
+    )
+    from .integrations import BffIntegrationService
+
+    integrations = BffIntegrationService(store, authorization, settings=config)
     environment = (
         config.get("AZURE_FUNCTIONS_ENVIRONMENT")
         or os.environ.get("AZURE_FUNCTIONS_ENVIRONMENT")
@@ -160,6 +172,8 @@ def create_bff_application(
         media=media,
         legacy=legacy,
         store=store,
+        authentication=resolved_authentication,
+        integrations=integrations,
     )
     return BffApplication(
         handlers=handlers,
@@ -172,4 +186,6 @@ def create_bff_application(
         legacy=legacy,
         invite_claims=invite_claims,
         memory_writer=memory_writer_service,
+        authentication=resolved_authentication,
+        integrations=integrations,
     )

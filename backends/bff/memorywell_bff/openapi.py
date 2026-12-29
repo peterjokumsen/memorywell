@@ -204,6 +204,65 @@ def _add_review_report(paths: dict[str, Any]) -> None:
     }
 
 
+def _add_integration_grants(paths: dict[str, Any]) -> None:
+    paths["/api/v1/grants"] = {
+        "get": {
+            "parameters": [_query_parameter("includeRevoked")],
+            "responses": _responses(("200", "OK"), ("401", _UNAUTHORIZED), ("403", _FORBIDDEN)),
+        },
+        "post": {
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "chronicleId": {"type": "string"},
+                                "scopes": {
+                                    "type": "array",
+                                    "items": {"type": "string"},
+                                },
+                                "clientId": {"type": "string"},
+                                "expiresAt": {"type": "string", "format": "date-time"},
+                            },
+                            "required": ["chronicleId", "scopes"],
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("201", "Created"),
+                ("400", _BAD_REQUEST),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+                ("422", _UNPROCESSABLE_ENTITY),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+    paths["/api/v1/grants/{id}/revoke"] = {
+        "post": {
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string"},
+                }
+            ],
+            "responses": _responses(
+                ("200", "OK"),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+
+
 def _add_session(paths: dict[str, Any]) -> None:
     paths["/api/session"] = {
         "get": {
@@ -404,6 +463,7 @@ class OpenApiContract:
         _add_invite_claim(paths)
         _add_review_alias(paths)
         _add_review_report(paths)
+        _add_integration_grants(paths)
         _add_session(paths)
         _add_agent_operations(paths)
         schemas["Session"] = _session_schema()

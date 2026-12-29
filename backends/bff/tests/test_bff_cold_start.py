@@ -77,7 +77,9 @@ def test_lazy_service_proxy_initializes_once_and_forwards_attributes() -> None:
 
 async def test_application_session_path_does_not_resolve_optional_services() -> None:
     store = InMemoryBffCosmosStore()
-    app = create_bff_application({}, store=store)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}, store=store
+    )
     unauthenticated = await app.handlers.session_handler(
         BffHttpRequest("GET", "http://localhost/api/session")
     )
@@ -123,7 +125,9 @@ async def test_application_session_path_does_not_resolve_optional_services() -> 
 
 async def test_injected_optional_services_are_used_by_lazy_proxies() -> None:
     store = InMemoryBffCosmosStore()
-    app = create_bff_application({}, store=store)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}, store=store
+    )
     assert app.invite_claims.resolve() is app.invite_claims.resolve()
     assert app.media.resolve() is app.media.resolve()
     assert app.upload.resolve() is app.upload.resolve()
@@ -161,7 +165,13 @@ def test_function_app_lazy_resolver_creates_once_and_preserves_patches(monkeypat
 
 
 def test_default_store_paths_resolve_lazily() -> None:
-    default_app = create_bff_application({"BFF_USE_IN_MEMORY_STORE": "1"})
+    default_app = create_bff_application(
+        {
+            "BFF_USE_IN_MEMORY_STORE": "1",
+            "DEPLOYMENT_ENVIRONMENT": "dev",
+            "DEV_SYNTHETIC_USERS_ENABLED": "true",
+        }
+    )
     assert default_app.store is not None
 
 

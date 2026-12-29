@@ -408,7 +408,10 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
         "transcripts": _CHRONICLE_ID_PATH,
         "flags": _CHRONICLE_ID_PATH,
         "aliasHistory": _CHRONICLE_ID_PATH,
-        "digests": _CHRONICLE_ID_PATH,
+        "integrationGrants": "/userId",
+        "auditEvents": _HOUSEHOLD_ID_PATH,
+        "idempotencyKeys": "/userId",
+        "rateLimits": "/id",
     }
 
     def __init__(self, settings: Any) -> None:

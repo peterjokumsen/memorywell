@@ -12,6 +12,7 @@ dependencies = [
   "azure-monitor-opentelemetry>=1.6.0,<2",
   "azure-storage-blob>=12.20.0,<13",
   "pillow>=11.0.0,<13",
+  "PyJWT[crypto]>=2.10.0,<3",
 ]
 
 [build-system]

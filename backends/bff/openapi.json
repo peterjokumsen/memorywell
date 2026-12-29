@@ -568,6 +568,58 @@
       },
       "options": { "responses": { "204": { "description": "No Content" } } }
     },
+    "/api/v1/grants": {
+      "get": {
+        "parameters": [{ "name": "includeRevoked", "in": "query", "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "OK" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" }
+        }
+      },
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "chronicleId": { "type": "string" },
+                  "scopes": { "type": "array", "items": { "type": "string" } },
+                  "clientId": { "type": "string" },
+                  "expiresAt": { "type": "string", "format": "date-time" }
+                },
+                "required": ["chronicleId", "scopes"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Created" },
+          "400": { "description": "Bad Request" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "404": { "description": "Not Found" },
+          "422": { "description": "Unprocessable Entity" }
+        }
+      },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
+    "/api/v1/grants/{id}/revoke": {
+      "post": {
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "OK" },
+          "401": { "description": "Unauthorized" },
+          "403": { "description": "Forbidden" },
+          "404": { "description": "Not Found" }
+        }
+      },
+      "options": { "responses": { "204": { "description": "No Content" } } }
+    },
     "/api/session": {
       "get": {
         "responses": {

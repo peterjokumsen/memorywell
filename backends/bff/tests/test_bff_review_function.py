@@ -46,7 +46,9 @@ async def seed(store):
 async def test_review_alias_apply_route_post_options_and_unauthenticated() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store)
-    handlers = create_bff_application({}, store=store).handlers
+    handlers = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}, store=store
+    ).handlers
     posted = await handlers.review_alias_apply(
         BffHttpRequest(
             "POST",
@@ -84,7 +86,9 @@ async def test_human_report_route_creates_redacted_review_flag_without_ai() -> N
             "aliasAtWriteTime": "Granny",
         },
     )
-    handlers = create_bff_application({}, store=store).handlers
+    handlers = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}, store=store
+    ).handlers
     report = await handlers.review_report(
         BffHttpRequest(
             "POST",

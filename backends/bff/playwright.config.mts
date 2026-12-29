@@ -24,6 +24,8 @@ export default defineConfig({
     env: {
       FUNCTIONS_WORKER_RUNTIME: 'python',
       BFF_USE_IN_MEMORY_STORE: '1',
+      DEPLOYMENT_ENVIRONMENT: 'dev',
+      DEV_SYNTHETIC_USERS_ENABLED: 'true',
       BFF_E2E_INITIAL_OWNER_PROVIDER: 'aad',
       BFF_E2E_INITIAL_OWNER_USER_ID: 'e2e-owner-1',
       CORS_ALLOWED_ORIGINS: 'https://family.example',

@@ -78,6 +78,13 @@ class AuthenticatedPrincipal:
     user_details: str
     identity_provider: str = "aad"
     raw_principal_header: str | None = None
+    scopes: tuple[str, ...] = ()
+    client_id: str | None = None
+    issuer: str | None = None
+    synthetic: bool = False
+
+    def has_scope(self, scope: str) -> bool:
+        return self.synthetic or scope in self.scopes
 
 
 class MemoryVisibility:
@@ -200,6 +207,7 @@ class PrincipalParser:
             details,
             identity_provider.strip(),
             encoded,
+            synthetic=True,
         )
 
     @staticmethod

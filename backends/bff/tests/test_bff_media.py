@@ -94,7 +94,11 @@ async def test_photo_upload_persists_derivatives_links_memory_and_retrieves() ->
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     content_type, body = await multipart(
         [
             ("chronicle_id", "c1"),
@@ -161,7 +165,11 @@ async def test_voice_upload_links_memory_and_returns_stored() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     audio = b"ID3" + b"\x00" * 32
     content_type, body = await multipart(
         [
@@ -215,7 +223,11 @@ async def test_media_upload_rejects_invalid_type_photo_kind_mismatch_and_bad_mem
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     content_type, body = await multipart(
         [
             ("chronicle_id", "c1"),
@@ -274,7 +286,11 @@ async def test_media_retrieval_defaults_to_available_kind_and_fails_closed() -> 
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     audio = b"ID3" + b"\x00" * 8
     await blobs.upload_blob_async("voice-notes", "m1/hash.mp3", audio, "audio/mpeg")
     await store.upsert_async(
@@ -357,7 +373,11 @@ async def test_upload_rejects_missing_or_deleted_memory_without_success() -> Non
     store = InMemoryBffCosmosStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     await store.delete_async("memories", "m1", "c1")
     content_type, body = await multipart(
         [
@@ -432,7 +452,11 @@ async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
     store = ConflictingStore()
     await seed(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
     audio = b"ID3" + b"\x00" * 16
     content_type, body = await multipart(
         [

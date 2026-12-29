@@ -161,7 +161,11 @@ async def test_media_upload_retries_after_concurrent_update() -> None:
     store = ConflictOnceBffStore()
     await seed_memory(store)
     blobs = InMemoryMediaBlobStore()
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
 
     async def concurrent_update(conflict_store: ConflictOnceBffStore) -> None:
         current = await conflict_store.find_async("memories", "m1", "c1")
