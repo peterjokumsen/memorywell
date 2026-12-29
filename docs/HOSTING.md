@@ -277,6 +277,8 @@ az consumption budget list --query "[?contains(name, 'budget-')].{name:name,amou
 Budgets are **alerts, not a spending cap**: they do not block or stop spend.
 Confirm at least one recipient receives test notifications in your tenant.
 
+See [BYOAI_RELEASE_READINESS.md](BYOAI_RELEASE_READINESS.md) for the consolidated cutover validation evidence, rollback runbook and owner-approved live acceptance blockers.
+
 ## Before/after report template
 
 Copy this table into the #237/#239 follow-up comment or PR description after

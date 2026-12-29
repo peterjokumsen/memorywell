@@ -77,6 +77,7 @@ capacity or legacy SDK/build tooling is required.
 - Voice and photo processing: [`VOICE_PHOTO_PIPELINE.md`](VOICE_PHOTO_PIPELINE.md)
 - Observability: [`OBSERVABILITY.md`](OBSERVABILITY.md)
 - Hosting and cost controls: [`HOSTING.md`](HOSTING.md)
+- Cutover readiness/rollback: [`BYOAI_RELEASE_READINESS.md`](BYOAI_RELEASE_READINESS.md)
 
 These references contain implementation details and may point to historical
 phase/ADR records. Use the code and infrastructure definitions to verify current

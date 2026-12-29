@@ -15,6 +15,7 @@ latest nightly visual report and recent eligible pull request CI dashboards.
 - [`docs/PLAN.md`](docs/PLAN.md) — phase roadmap and execution contract
 - [`docs/UX.md`](docs/UX.md) — product roles and experience intent
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — as-built component map
+- [`docs/BYOAI_RELEASE_READINESS.md`](docs/BYOAI_RELEASE_READINESS.md) — cutover readiness, validation evidence and owner blockers
 - [`docs/TESTING.md`](docs/TESTING.md) — cross-cutting verification scenarios
 - Focused implementation docs: `docs/INFRASTRUCTURE.md`,
   `docs/DB_SCHEMA_CURRENT.md`, `docs/WEB_API_BFF.md`, `docs/API_CONSOLIDATION.md`, `docs/EVENTS.md`,
