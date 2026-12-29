@@ -333,13 +333,15 @@ class MemoryRepository:
         raise last_error or InvalidOperationError("Memory persistence failed.")
 
     async def _create_only(self, memory: MemoryDocument) -> MemoryDocument:
-        create = getattr(self._store, "create_async", None)
-        if callable(create):
-            return await create(memory)
-        existing = await self._store.get_async(memory.id, memory.chronicle_id or None)
+        store: Any = self._store
+        if callable(getattr(store, "create_async", None)):
+            created: MemoryDocument = await store.create_async(memory)
+            return created
+        existing = await store.get_async(memory.id, memory.chronicle_id or None)
         if existing is not None:
             return existing
-        return await self._store.upsert_async(memory)
+        saved: MemoryDocument = await store.upsert_async(memory)
+        return saved
 
     async def update_fields_async(
         self,
