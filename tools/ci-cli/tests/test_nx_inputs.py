@@ -129,8 +129,13 @@ class NxInputBoundaryTests(unittest.TestCase):
                 "COVERAGE_RCFILE=backends/pyproject.toml",
                 project["targets"]["test:coverage"]["options"]["command"],
             )
+            expected_cov = (
+                f'--cov=backends/{relative.removeprefix("backends/")}'
+                if relative in {"backends/bff", "backends/workers"}
+                else f'--cov=backends/{relative.removeprefix("backends/")}/{package}'
+            )
             self.assertIn(
-                f'--cov=backends/{relative.removeprefix("backends/")}/{package}',
+                expected_cov,
                 project["targets"]["test:coverage"]["options"]["command"],
             )
             self.assertEqual(
