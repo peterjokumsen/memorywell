@@ -41,7 +41,8 @@ import { AuthService } from '@memorywell/web-lib-auth';
             } @else if (auth.signedOut()) {
               <a
                 class="mw-button mw-button--filled"
-                href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
+                [href]="auth.signInHref"
+                (click)="auth.login('/dashboard'); $event.preventDefault()"
               >
                 Sign in with Microsoft
               </a>

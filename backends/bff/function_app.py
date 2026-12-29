@@ -193,6 +193,16 @@ async def review_report(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.review_report)
 
 
+@app.route(route="v1/grants", methods=["GET", "POST", "OPTIONS"])
+async def integration_grants_collection(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.integration_grants_collection)
+
+
+@app.route(route="v1/grants/{id}/revoke", methods=["POST", "OPTIONS"])
+async def integration_grant_revoke(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.integration_grant_revoke)
+
+
 @app.route(route="uploads", methods=["POST", "OPTIONS"])
 async def uploads(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.uploads_handler)

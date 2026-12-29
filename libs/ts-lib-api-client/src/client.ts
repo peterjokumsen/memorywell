@@ -88,17 +88,70 @@ export interface ApiClientConfig {
   getHeaders?: () => Record<string, string>;
 }
 
+interface MemoryWellRuntimeConfig {
+  apiBaseUrl?: string;
+  auth?: {
+    authority: string;
+    clientId: string;
+    redirectUri?: string;
+    postLogoutRedirectUri?: string;
+    scopes?: string[];
+    discoveryUrl?: string;
+    resource?: string;
+    audience?: string;
+  };
+}
+
+let defaultHeadersProvider: (() => Record<string, string>) | null = null;
+
+/** Registers an in-memory auth header provider (never logs or persists tokens here). */
+export function setDefaultRequestHeadersProvider(
+  provider: (() => Record<string, string>) | null,
+): void {
+  defaultHeadersProvider = provider;
+}
+
+export function getRuntimeConfig(): MemoryWellRuntimeConfig {
+  const runtime = (globalThis as { __MEMORYWELL_CONFIG__?: unknown }).__MEMORYWELL_CONFIG__;
+  if (runtime && typeof runtime === 'object' && !Array.isArray(runtime)) {
+    return runtime as MemoryWellRuntimeConfig;
+  }
+  if (typeof document !== 'undefined') {
+    const meta = document.querySelector?.('meta[name="memorywell-config"]');
+    const raw = meta?.getAttribute('content');
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as MemoryWellRuntimeConfig;
+        }
+      } catch {
+        return {};
+      }
+    }
+  }
+  return {};
+}
+
+export function resolveApiBaseUrl(explicit?: string): string {
+  if (explicit !== undefined) return explicit.replace(/\/$/, '');
+  const configured = getRuntimeConfig().apiBaseUrl;
+  return typeof configured === 'string' ? configured.trim().replace(/\/$/, '') : '';
+}
+
 export async function apiFetch(
   path: string,
   init: RequestInit = {},
   config: ApiClientConfig = {},
 ): Promise<Response> {
   const fetchFn = config.fetchImpl ?? fetch;
-  const baseUrl = config.baseUrl ?? '';
+  const baseUrl = resolveApiBaseUrl(config.baseUrl);
+  const authHeaders = defaultHeadersProvider ? defaultHeadersProvider() : {};
   const extraHeaders = config.getHeaders ? config.getHeaders() : {};
   const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...authHeaders,
     ...extraHeaders,
     ...(init.headers as Record<string, string> | undefined),
   };

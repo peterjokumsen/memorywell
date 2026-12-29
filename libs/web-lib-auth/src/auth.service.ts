@@ -1,6 +1,20 @@
 import { Injectable, computed, signal } from '@angular/core';
-import { createTraceparent } from '@memorywell/ts-lib-api-client';
+import { createTraceparent, setDefaultRequestHeadersProvider } from '@memorywell/ts-lib-api-client';
 import { clearMemoryDraftsForIdentity, isOwnerRole, type Role } from '@memorywell/ts-lib-domain';
+import {
+  buildAuthorizationRequest,
+  clearPendingAuthorization,
+  clearTokens,
+  exchangeAuthorizationCode,
+  loadDiscovery,
+  readPendingAuthorization,
+  readTokens,
+  resolveOidcConfig,
+  saveTokens,
+  storePendingAuthorization,
+  type OidcConfig,
+  type OidcTokens,
+} from './oidc';
 import { SessionContextService } from './session-context.service';
 
 export type SessionStatus = 'ready' | 'setup_required' | 'unassigned';
@@ -143,6 +157,115 @@ export class AuthService {
   private lastIdentityId: string | null = null;
   private inFlightLoad: Promise<void> | null = null;
 
+  private readonly oidcConfig: OidcConfig | null = resolveOidcConfig();
+
+  constructor(private readonly sessionContext: SessionContextService) {
+    setDefaultRequestHeadersProvider(() => this.authorizationHeaders());
+  }
+
+  get oidcEnabled(): boolean {
+    return this.oidcConfig !== null;
+  }
+
+  get signInHref(): string {
+    return this.oidcConfig ? '/' : '/.auth/login/aad?post_login_redirect_uri=/dashboard';
+  }
+
+  get signOutHref(): string {
+    return this.oidcConfig ? '/' : '/.auth/logout?post_logout_redirect_uri=/';
+  }
+
+  private authorizationHeaders(): Record<string, string> {
+    const tokens = this.currentTokens();
+    return tokens ? { Authorization: `Bearer ${tokens.accessToken}` } : {};
+  }
+
+  private currentTokens(): OidcTokens | null {
+    return this.oidcConfig ? readTokens() : null;
+  }
+
+  async login(redirectPath = '/dashboard'): Promise<void> {
+    if (!this.oidcConfig) {
+      if (typeof window !== 'undefined') {
+        window.location.assign(
+          `/.auth/login/aad?post_login_redirect_uri=${encodeURIComponent('/' + redirectPath.replace(/^\/+/, ''))}`,
+        );
+      }
+      return;
+    }
+    try {
+      const discovery = await loadDiscovery(this.oidcConfig);
+      const request = await buildAuthorizationRequest(this.oidcConfig, discovery);
+      storePendingAuthorization(request.pending);
+      if (typeof window !== 'undefined') {
+        window.location.assign(request.url);
+      }
+    } catch {
+      this.applyError();
+    }
+  }
+
+  async logout(): Promise<void> {
+    const config = this.oidcConfig;
+    clearTokens();
+    this.signOut();
+    if (!config) {
+      if (typeof window !== 'undefined') {
+        window.location.assign('/.auth/logout?post_logout_redirect_uri=/');
+      }
+      return;
+    }
+    try {
+      const discovery = await loadDiscovery(config);
+      if (discovery.end_session_endpoint && typeof window !== 'undefined') {
+        const params = new URLSearchParams({
+          post_logout_redirect_uri: config.postLogoutRedirectUri ?? `${window.location.origin}/`,
+          client_id: config.clientId,
+        });
+        window.location.assign(`${discovery.end_session_endpoint}?${params.toString()}`);
+      }
+    } catch {
+      /* local state already cleared; user can navigate manually */
+    }
+  }
+
+  private async completeOidcCallback(fetchImpl: typeof fetch): Promise<boolean> {
+    if (!this.oidcConfig || typeof window === 'undefined') return true;
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+    const error = url.searchParams.get('error');
+    if (!code && !error) return true;
+    try {
+      const pending = readPendingAuthorization();
+      if (error || !code || !state || pending?.state !== state) {
+        clearPendingAuthorization();
+        throw new Error('Invalid authorization response');
+      }
+      const discovery = await loadDiscovery(this.oidcConfig, fetchImpl);
+      const tokens = await exchangeAuthorizationCode(
+        this.oidcConfig,
+        discovery,
+        code,
+        pending,
+        fetchImpl,
+      );
+      saveTokens(tokens);
+      clearPendingAuthorization();
+      url.searchParams.delete('code');
+      url.searchParams.delete('state');
+      url.searchParams.delete('session_state');
+      url.searchParams.delete('iss');
+      if (typeof window.history?.replaceState === 'function') {
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+      return true;
+    } catch {
+      this.applyError();
+      return false;
+    }
+  }
+
   readonly principal = this._principal.asReadonly();
   readonly memberships = this._memberships.asReadonly();
   readonly state = this._state.asReadonly();
@@ -178,8 +301,6 @@ export class AuthService {
   readonly currentRole = computed<Role | undefined>(() => this.activeMembership()?.role);
   readonly isOwner = computed(() => isOwnerRole(this.currentRole()));
 
-  constructor(private readonly sessionContext: SessionContextService) {}
-
   /**
    * Loads the session once for shell startup, guards and route transitions.
    * Concurrent callers share the in-flight request; explicit refresh/sign-out
@@ -203,16 +324,36 @@ export class AuthService {
     }
   }
 
+  private hasOidcCallback(): boolean {
+    if (!this.oidcConfig || typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return params.has('code') || params.has('error');
+  }
+
   private async performLoad(fetchImpl: typeof fetch): Promise<void> {
     const sequence = ++this.loadSequence;
     this.beginLoading();
+    if (this.hasOidcCallback()) {
+      const callbackOk = await this.completeOidcCallback(fetchImpl);
+      if (!this.isCurrentLoad(sequence) || !callbackOk) return;
+    }
+    const tokens = this.currentTokens();
+    if (this.oidcConfig && !tokens) {
+      this.applySignedOut();
+      return;
+    }
     try {
       const response = await fetchImpl('/api/session', {
-        credentials: 'include',
-        headers: { Accept: 'application/json', traceparent: createTraceparent() },
+        credentials: this.oidcConfig ? 'omit' : 'include',
+        headers: {
+          Accept: 'application/json',
+          traceparent: createTraceparent(),
+          ...this.authorizationHeaders(),
+        },
       });
       if (!this.isCurrentLoad(sequence)) return;
       if (response.status === 401) {
+        clearTokens();
         this.applySignedOut();
         return;
       }
@@ -239,6 +380,7 @@ export class AuthService {
   }
 
   signOut(): void {
+    clearTokens();
     this.loadSequence++;
     this.applySignedOut();
   }

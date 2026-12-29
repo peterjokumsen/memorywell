@@ -139,7 +139,8 @@ const SIGN_OUT_ICON =
           } @else if (auth.signedOut()) {
             <a
               class="mw-button mw-button--filled sign-in-button"
-              href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
+              [href]="auth.signInHref"
+              (click)="auth.login('/dashboard'); $event.preventDefault()"
             >
               Sign in
             </a>
@@ -279,7 +280,7 @@ export class App {
   readonly chronicles = this.session.chronicles;
   readonly activeChronicleId = this.session.activeChronicleId;
 
-  readonly signOutHref = '/.auth/logout?post_logout_redirect_uri=/';
+  readonly signOutHref = this.auth.signOutHref;
   readonly isLockedRecipient = computed(
     () => this.auth.state() === 'ready' && isRecipientRole(this.auth.currentRole()),
   );

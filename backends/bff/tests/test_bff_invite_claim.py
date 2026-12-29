@@ -1,6 +1,7 @@
 import json
 
 from memorywell_bff.adapters import BffDocumentStore
+from memorywell_bff.auth import BffAuthentication
 from memorywell_bff.authorization import BffAuthorizationService
 from memorywell_bff.crud import BffCrudService
 from memorywell_bff.http import BffCorsPolicy, BffHandlers, BffHttpRequest
@@ -90,6 +91,9 @@ async def test_claim_route_accepts_query_token_with_body_alias_and_handles_error
     from memorywell_bff.session import BffSessionService
 
     handlers = BffHandlers(
+        authentication=BffAuthentication.from_settings(
+            {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}
+        ),
         crud=crud,
         review=BffReviewService(store, auth),
         cors=BffCorsPolicy(CorsPolicySettings.from_value("https://family.example")),
@@ -159,6 +163,9 @@ async def test_session_route_returns_server_authoritative_state_and_crud_bad_jso
 
     session = BffSessionService(auth, BffInstanceOwnerService(store), store)
     handlers = BffHandlers(
+        authentication=BffAuthentication.from_settings(
+            {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}
+        ),
         crud=BffCrudService(store),
         review=BffReviewService(store, auth),
         cors=BffCorsPolicy(CorsPolicySettings.from_value("https://family.example")),

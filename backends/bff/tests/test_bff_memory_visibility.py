@@ -93,7 +93,9 @@ async def test_only_owners_can_mark_memories_private_and_patch_authorizes() -> N
     await seed(store)
     from memorywell_bff.application import create_bff_application
 
-    app = create_bff_application({}, store=store)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"}, store=store
+    )
     contributor = caller("contrib-1")
     forbidden = await app.crud.item_async(
         contributor,
@@ -134,7 +136,11 @@ async def test_item_and_media_reads_match_collection_visibility() -> None:
         await blobs.upload_blob_async(
             "voice-notes", f"{memory_id}.mp3", f"audio-{memory_id}".encode(), "audio/mpeg"
         )
-    app = create_bff_application({}, store=store, media_store=blobs)
+    app = create_bff_application(
+        {"DEPLOYMENT_ENVIRONMENT": "dev", "DEV_SYNTHETIC_USERS_ENABLED": "true"},
+        store=store,
+        media_store=blobs,
+    )
 
     async def item(user_id: str, memory_id: str) -> int:
         response = await app.crud.item_async(

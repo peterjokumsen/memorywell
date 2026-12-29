@@ -20,7 +20,9 @@ from .models import BffResult
 if TYPE_CHECKING:
     from memorywell_core.invites import InviteClaimService
 
+    from .auth import BffAuthentication
     from .crud import BffCrudService
+    from .integrations import BffIntegrationService
     from .legacy import BffLegacyMemoryService
     from .review import BffReviewService
     from .session import BffSessionService
@@ -137,6 +139,24 @@ class BffHandlers:
         self.media = deps.get("media")
         self.legacy: BffLegacyMemoryService = deps["legacy"]
         self.store = deps["store"]
+        self.integrations: BffIntegrationService | None = deps.get("integrations")
+        authentication = deps.get("authentication")
+        if authentication is None:
+            from .auth import BffAuthentication
+
+            authentication = BffAuthentication()
+        self.authentication: BffAuthentication = authentication
+
+    def _principal(self, request: BffHttpRequest) -> Any:
+        return self.authentication.authenticate(request)
+
+    def _browser_principal(self, request: BffHttpRequest) -> tuple[Any, BffResult | None]:
+        from .auth import browser_scope_denied
+
+        principal = self._principal(request)
+        if principal is not None and browser_scope_denied(principal):
+            return None, BffResult.text(403, "Forbidden")
+        return principal, None
 
     def response_for(self, request: BffHttpRequest, result: BffResult) -> BffHttpResponse:
         response = BffHttpResponse(result.status_code)
@@ -146,15 +166,21 @@ class BffHandlers:
         if request.method.upper() == "OPTIONS":
             result = BffResult(204)
         else:
-            result = await self.session.get_async(request.principal())
+            principal, denied = self._browser_principal(request)
+            if denied is not None:
+                return self.response_for(request, denied)
+            result = await self.session.get_async(principal)
         return self.response_for(request, result)
 
     async def collection(self, entity: str, request: BffHttpRequest) -> BffHttpResponse:
         body, error = _read_body_async(request)
         if error is not None:
             return self.response_for(request, error)
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         result = await self.crud.collection_async(
-            request.principal(), entity, request.method.upper(), request.query(), body
+            principal, entity, request.method.upper(), request.query(), body
         )
         return self.response_for(request, result)
 
@@ -164,8 +190,11 @@ class BffHandlers:
         body, error = _read_body_async(request)
         if error is not None:
             return self.response_for(request, error)
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         result = await self.crud.item_async(
-            request.principal(),
+            principal,
             entity,
             document_id,
             request.method.upper(),
@@ -177,11 +206,14 @@ class BffHandlers:
     async def invite_claim(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         token, display_alias, error = _read_claim_payload_async(request)
         if error is not None:
             result = error
         else:
-            claim = await self.invite_claims.claim_async(request.principal(), token, display_alias)
+            claim = await self.invite_claims.claim_async(principal, token, display_alias)
             if claim.succeeded and claim.document is not None:
                 result = BffResult.json_result(
                     200, json.dumps(claim.document, separators=(",", ":"))
@@ -197,50 +229,93 @@ class BffHandlers:
     async def review_alias_apply(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         segments = request.path.rstrip("/").split("/")
         flag_id = unquote(segments[-2]) if len(segments) >= 2 else ""
-        result = await self.review.apply_alias_async(request.principal(), flag_id)
+        result = await self.review.apply_alias_async(principal, flag_id)
         return self.response_for(request, result)
 
     async def review_report(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
         body = request.body.decode("utf-8", errors="replace")
-        result = await self.review.report_async(request.principal(), body)
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
+        result = await self.review.report_async(principal, body)
         return self.response_for(request, result)
 
     async def uploads_handler(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         result = await self.uploads.upload_async(
-            request.principal(), request.header("Content-Type"), request.body
+            principal, request.header("Content-Type"), request.body
         )
         return self.response_for(request, result)
 
     async def media_handler(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         segments = request.path.rstrip("/").split("/")
         memory_id = unquote(segments[-1]) if segments else ""
         if self.media is None:
             result = BffResult.text(503, "Media retrieval is not configured")
         else:
-            result = await self.media.get_async(request.principal(), memory_id, request.query())
+            result = await self.media.get_async(principal, memory_id, request.query())
         return self.response_for(request, result)
 
     async def memories_record(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         body = request.body.decode("utf-8", errors="replace")
-        result = await self.legacy.record_async(request.principal(), body)
+        result = await self.legacy.record_async(principal, body)
         return self.response_for(request, result)
 
     async def memories_chronicle(self, request: BffHttpRequest) -> BffHttpResponse:
         if request.method.upper() == "OPTIONS":
             return self.response_for(request, BffResult(204))
+        principal, denied = self._browser_principal(request)
+        if denied is not None:
+            return self.response_for(request, denied)
         segments = request.path.rstrip("/").split("/")
         chronicle_id = unquote(segments[-1]) if segments else ""
-        result = await self.legacy.list_by_chronicle_async(request.principal(), chronicle_id)
+        result = await self.legacy.list_by_chronicle_async(principal, chronicle_id)
+        return self.response_for(request, result)
+
+    async def integration_grants_collection(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        if self.integrations is None:
+            return self.response_for(request, BffResult.text(503, "Integrations not configured"))
+        principal = self._principal(request)
+        if request.method.upper() == "GET":
+            result = await self.integrations.list_async(principal, request.query())
+        else:
+            result = await self.integrations.create_async(
+                principal, request.body.decode("utf-8", errors="replace")
+            )
+        return self.response_for(request, result)
+
+    async def integration_grant_revoke(self, request: BffHttpRequest) -> BffHttpResponse:
+        if request.method.upper() == "OPTIONS":
+            return self.response_for(request, BffResult(204))
+        if self.integrations is None:
+            return self.response_for(request, BffResult.text(503, "Integrations not configured"))
+        principal = self._principal(request)
+        segments = request.path.rstrip("/").split("/")
+        grant_id = unquote(segments[-2]) if len(segments) >= 2 else ""
+        result = await self.integrations.revoke_async(principal, grant_id)
         return self.response_for(request, result)
 
     async def health(self, request: BffHttpRequest) -> BffHttpResponse:

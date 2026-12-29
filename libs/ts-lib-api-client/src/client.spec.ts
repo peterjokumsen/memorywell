@@ -185,3 +185,66 @@ describe('apiJson', () => {
     });
   });
 });
+
+describe('runtime API configuration and auth headers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('uses runtime base URL and registered authorization headers without logging tokens', async () => {
+    const { resolveApiBaseUrl, setDefaultRequestHeadersProvider } = await import('./client');
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', { apiBaseUrl: 'https://api.example/' });
+    expect(resolveApiBaseUrl()).toBe('https://api.example');
+    setDefaultRequestHeadersProvider(() => ({ Authorization: 'Bearer synthetic-token' }));
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    await apiFetch('/api/session', {}, { fetchImpl });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://api.example/api/session',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer synthetic-token' }),
+      }),
+    );
+    setDefaultRequestHeadersProvider(null);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('runtime config edge cases', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('reads runtime config from meta tag, ignores invalid JSON and resolves explicit base URLs', async () => {
+    const { getRuntimeConfig, resolveApiBaseUrl, apiFetch } = await import('./client');
+    vi.stubGlobal('__MEMORYWELL_CONFIG__', ['not', 'an', 'object']);
+    vi.stubGlobal('document', {
+      querySelector: vi.fn(() => ({
+        getAttribute: () => '{"apiBaseUrl":"https://meta.example/"}',
+      })),
+    });
+    expect(getRuntimeConfig()).toEqual({ apiBaseUrl: 'https://meta.example/' });
+    expect(resolveApiBaseUrl()).toBe('https://meta.example');
+    expect(resolveApiBaseUrl('https://explicit.example/')).toBe('https://explicit.example');
+    vi.stubGlobal('document', {
+      querySelector: vi.fn(() => ({ getAttribute: () => '{not-json' })),
+    });
+    expect(getRuntimeConfig()).toEqual({});
+    vi.stubGlobal('document', {
+      querySelector: vi.fn(() => ({ getAttribute: () => '["array"]' })),
+    });
+    expect(getRuntimeConfig()).toEqual({});
+    vi.stubGlobal('document', { querySelector: vi.fn(() => null) });
+    expect(getRuntimeConfig()).toEqual({});
+    const fetchImpl = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    await apiFetch(
+      '/api/test',
+      { headers: { 'X-Test': '1' } },
+      { fetchImpl, baseUrl: 'https://explicit.example/' },
+    );
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://explicit.example/api/test',
+      expect.objectContaining({ headers: expect.objectContaining({ 'X-Test': '1' }) }),
+    );
+  });
+});

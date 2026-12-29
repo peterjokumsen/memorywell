@@ -449,6 +449,7 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pillow" },
+    { name = "pyjwt", extra = ["crypto"] },
 ]
 
 [package.metadata]
@@ -461,6 +462,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.30.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.30.0,<2" },
     { name = "pillow", specifier = ">=11.0.0,<13" },
+    { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10.0,<3" },
 ]
 
 [[package]]
