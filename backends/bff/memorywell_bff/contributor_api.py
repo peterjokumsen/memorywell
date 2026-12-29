@@ -1,0 +1,1648 @@
+"""Versioned contributor REST API over shared MemoryWell domain services."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+import uuid
+from collections import deque
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from memorywell_core.alias_rules import display_alias_for
+from memorywell_core.domain import MemoryWriteRequest
+from memorywell_core.integrations import (
+    SCOPE_MEDIA_READ,
+    SCOPE_MEDIA_WRITE,
+    SCOPE_MEMORY_READ,
+    SCOPE_MEMORY_WRITE,
+    SCOPE_TRANSCRIPT_WRITE,
+    GrantAuthorization,
+    IntegrationGrantService,
+)
+from memorywell_core.persistence import Uuid5
+from memorywell_core.security import AuthenticatedPrincipal, MemoryWellRole
+from memorywell_core.time_util import iso, utc_now
+
+from .adapters import BffDocumentStore
+from .authorization import BffAuthorizationService
+from .models import BffResult, is_deleted, memory_timestamp, parse_memory_filter_time, read_string
+
+_FORBIDDEN_FIELDS = frozenset(
+    {
+        "id",
+        "householdId",
+        "chronicleId",
+        "contributorId",
+        "userId",
+        "identityProvider",
+        "authorAlias",
+        "aliasAtWriteTime",
+        "alias",
+        "authorName",
+        "authorRelation",
+        "createdAt",
+        "updatedAt",
+        "deletedAt",
+        "isDeleted",
+        "embedding",
+        "guardianStatus",
+        "guardianFlagId",
+        "source",
+        "status",
+        "createdBy",
+        "scopes",
+        "integrationId",
+    }
+)
+_MEMORY_FIELDS = frozenset({"text", "date", "topic", "milestone", "tags", "isPrivate"})
+_TRANSCRIPT_FIELDS = frozenset({"text", "language", "durationSeconds", "source"})
+_TRANSCRIPT_FORBIDDEN_FIELDS = _FORBIDDEN_FIELDS - {"source"}
+_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_IDEMPOTENCY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_MAX_TEXT = 10000
+_MAX_TRANSCRIPT = 50000
+_MAX_TAGS = 20
+_MAX_TAG_LENGTH = 40
+_MAX_LIMIT = 100
+_DEFAULT_LIMIT = 20
+_MAX_OFFSET = 100000
+_DEFAULT_RATE_LIMIT = 120
+_INVALID_REQUEST_BODY = "Invalid request body"
+_TEXT_REQUIRED = "text is required"
+_INVALID_REQUEST = "Invalid request"
+_NOT_FOUND = "Not found"
+_OP_MEMORIES_CREATE = "memories.create"
+_OP_MEMORIES_SEARCH = "memories.search"
+_OP_MEMORIES_UPDATE = "memories.update"
+_OP_MEDIA_ATTACH = "media.attach"
+_OP_MEDIA_GET = "media.get"
+_OP_TRANSCRIPT_SUBMIT = "transcript.submit"
+
+
+def _json_error(status: int, detail: str) -> BffResult:
+    return BffResult.json_result(status, json.dumps({"detail": detail}, separators=(",", ":")))
+
+
+def _json_result(status: int, payload: Any, headers: dict[str, str] | None = None) -> BffResult:
+    return BffResult(
+        status,
+        json.dumps(payload, separators=(",", ":")),
+        "application/json",
+        headers=headers or {},
+    )
+
+
+def _with_headers(result: BffResult, extra: dict[str, str]) -> BffResult:
+    merged = dict(result.headers)
+    merged.update(extra)
+    return BffResult(
+        result.status_code,
+        result.body,
+        result.content_type,
+        result.retry_after_seconds,
+        result.raw_body,
+        merged,
+    )
+
+
+def _request_id(request: Any) -> str:
+    raw = request.header("X-Request-Id") if hasattr(request, "header") else None
+    if isinstance(raw, str) and _REQUEST_ID_PATTERN.match(raw.strip()):
+        return raw.strip()
+    return str(uuid.uuid4())
+
+
+def _unquote_etag(value: str | None) -> str | None:
+    if value is None:
+        return None
+    trimmed = value.strip()
+    if trimmed.startswith("W/"):
+        trimmed = trimmed[2:].strip()
+    if len(trimmed) >= 2 and trimmed[0] == '"' and trimmed[-1] == '"':
+        trimmed = trimmed[1:-1]
+    return trimmed or None
+
+
+def _successful(status: int) -> bool:
+    return 200 <= status < 300
+
+
+class ContributorRateLimiter:
+    def __init__(
+        self,
+        max_requests: int = _DEFAULT_RATE_LIMIT,
+        window_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max = max(1, max_requests)
+        self._window = max(1.0, window_seconds)
+        self._clock = clock
+        self._events: dict[str, deque[float]] = {}
+
+    def check(self, key: str) -> tuple[bool, int]:
+        now = self._clock()
+        queue = self._events.setdefault(key, deque())
+        cutoff = now - self._window
+        while queue and queue[0] <= cutoff:
+            queue.popleft()
+        if len(queue) >= self._max:
+            retry = max(1, int(self._window - (now - queue[0])) + 1)
+            return False, retry
+        queue.append(now)
+        return True, 0
+
+
+class ContributorApiService:
+    def __init__(
+        self,
+        store: Any,
+        authorization: BffAuthorizationService,
+        memory_writer: Any,
+        upload: Any,
+        media: Any,
+        crud: Any,
+        *,
+        allowed_scopes: tuple[str, ...] | None = None,
+        rate_limiter: ContributorRateLimiter | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._store = store
+        self._authorization = authorization
+        self._memory_writer = memory_writer
+        self._upload = upload
+        self._media = media
+        self._crud = crud
+        self._grants = IntegrationGrantService(BffDocumentStore(store), allowed_scopes or ())
+        self._rate = rate_limiter or ContributorRateLimiter(clock=clock)
+        self._clock = clock
+
+    @staticmethod
+    def _scope_denied(principal: AuthenticatedPrincipal, scope: str) -> BffResult | None:
+        if not principal.has_scope(scope):
+            return _json_error(403, f"Insufficient scope: {scope}")
+        return None
+
+    async def _context_for_chronicle(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        scope: str,
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        denied = self._scope_denied(principal, scope)
+        if denied is not None:
+            return None, denied
+        chronicle = await self._store.find_async("chronicles", chronicle_id, None)
+        if chronicle is None or is_deleted(chronicle):
+            return None, _json_error(404, "Chronicle not found")
+        household_id = read_string(chronicle, "householdId")
+        if not household_id or not household_id.strip():
+            return None, _json_error(404, "Chronicle not found")
+        membership = await self._authorization.request_scope().find_membership_async(
+            principal, household_id
+        )
+        if membership is None:
+            return None, _json_error(403, "Forbidden")
+        grant = await self._grants.authorize_async(principal, household_id, chronicle_id, scope)
+        if grant is None:
+            return None, _json_error(403, "Missing active integration grant")
+        return (
+            {
+                "chronicle": chronicle,
+                "householdId": household_id,
+                "membership": membership,
+                "grant": grant,
+            },
+            None,
+        )
+
+    async def _audit(
+        self,
+        principal: AuthenticatedPrincipal | None,
+        *,
+        operation: str,
+        result: BffResult,
+        request_id: str,
+        resource_type: str,
+        resource_id: str | None,
+        household_id: str | None,
+        chronicle_id: str | None,
+        grant_id: str | None = None,
+    ) -> None:
+        document = {
+            "id": str(uuid.uuid4()),
+            "timestamp": iso(utc_now()),
+            "actorUserId": principal.user_id if principal else None,
+            "actorIdentityProvider": principal.identity_provider if principal else None,
+            "integrationClientId": principal.client_id if principal else None,
+            "operation": operation,
+            "resourceType": resource_type,
+            "resourceId": resource_id,
+            "householdId": household_id or "unknown",
+            "chronicleId": chronicle_id,
+            "statusCode": result.status_code,
+            "result": "success" if _successful(result.status_code) else "error",
+            "requestId": request_id,
+            "grantId": grant_id,
+        }
+        await self._store.upsert_async("auditEvents", document)
+
+    async def _finish(
+        self,
+        principal: AuthenticatedPrincipal | None,
+        result: BffResult,
+        request_id: str,
+        *,
+        operation: str,
+        resource_type: str,
+        resource_id: str | None,
+        household_id: str | None,
+        chronicle_id: str | None,
+        grant_id: str | None = None,
+        fail_closed: bool = False,
+    ) -> BffResult:
+        try:
+            await self._audit(
+                principal,
+                operation=operation,
+                result=result,
+                request_id=request_id,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                household_id=household_id,
+                chronicle_id=chronicle_id,
+                grant_id=grant_id,
+            )
+        except Exception:
+            if fail_closed or _successful(result.status_code):
+                return _with_headers(
+                    _json_error(500, "Audit persistence failed"),
+                    {"X-Request-Id": request_id},
+                )
+        return _with_headers(result, {"X-Request-Id": request_id})
+
+    def _rate_or_error(self, principal: AuthenticatedPrincipal) -> BffResult | None:
+        allowed, retry = self._rate.check(
+            f"{principal.identity_provider.lower()}|{principal.user_id}"
+        )
+        if allowed:
+            return None
+        return BffResult(
+            429,
+            json.dumps({"detail": "Too many requests"}, separators=(",", ":")),
+            "application/json",
+            retry_after_seconds=retry,
+        )
+
+    @staticmethod
+    def _parse_body(raw: str | bytes | None) -> tuple[dict[str, Any] | None, BffResult | None]:
+        if raw is None or not raw:
+            return None, _json_error(400, _INVALID_REQUEST_BODY)
+        try:
+            text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return None, _json_error(400, _INVALID_REQUEST_BODY)
+        if not isinstance(payload, dict):
+            return None, _json_error(400, _INVALID_REQUEST_BODY)
+        return payload, None
+
+    @staticmethod
+    def _payload_guard(
+        payload: dict[str, Any],
+        allowed: frozenset[str],
+        forbidden: frozenset[str] = _FORBIDDEN_FIELDS,
+    ) -> BffResult | None:
+        if any(field in payload for field in forbidden):
+            return _json_error(403, "Caller-supplied ownership/security fields are forbidden")
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            return _json_error(422, f"Unsupported fields: {', '.join(unknown)}")
+        return None
+
+    @classmethod
+    def _validate_memory_payload(
+        cls,
+        payload: dict[str, Any],
+        *,
+        creating: bool,
+        role: MemoryWellRole,
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        guard = cls._payload_guard(payload, _MEMORY_FIELDS)
+        if guard is not None:
+            return None, guard
+        normalized: dict[str, Any] = {}
+        validators = (
+            lambda: _validate_text_field(payload, normalized, creating),
+            lambda: _validate_date(payload, normalized),
+            lambda: _validate_tags(payload, normalized),
+            lambda: _validate_optional_fields(payload, normalized),
+            lambda: _validate_private_field(payload, normalized, role),
+        )
+        for validator in validators:
+            error = validator()
+            if error is not None:
+                return None, error
+        if creating and "text" not in normalized:
+            return None, _json_error(422, _TEXT_REQUIRED)
+        if not creating and not normalized:
+            return None, _json_error(422, "At least one updatable field is required")
+        return normalized, None
+
+    @classmethod
+    def _validate_transcript_payload(
+        cls, payload: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        guard = cls._payload_guard(payload, _TRANSCRIPT_FIELDS, _TRANSCRIPT_FORBIDDEN_FIELDS)
+        if guard is not None:
+            return None, guard
+        normalized: dict[str, Any] = {}
+        for validator in (
+            _validate_transcript_text,
+            _validate_transcript_language,
+            _validate_transcript_source,
+            _validate_transcript_duration,
+        ):
+            error = validator(payload, normalized)
+            if error is not None:
+                return None, error
+        return normalized, None
+
+    async def _begin_idempotency(
+        self,
+        principal: AuthenticatedPrincipal,
+        request: Any,
+        operation: str,
+        body_for_hash: Any,
+    ) -> tuple[str | None, str | None, dict[str, Any] | None, BffResult | None]:
+        raw_key = request.header("Idempotency-Key") if hasattr(request, "header") else None
+        if raw_key is None or not raw_key.strip():
+            return None, None, None, None
+        key = raw_key.strip()
+        if not _IDEMPOTENCY_PATTERN.match(key):
+            return None, None, None, _json_error(422, "Invalid Idempotency-Key")
+        doc_id = str(
+            Uuid5.create(
+                f"idempotency|{principal.identity_provider.lower()}|{principal.user_id}|{key}"
+            )
+        )
+        digest = hashlib.sha256(
+            json.dumps(
+                {"operation": operation, "body": body_for_hash},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
+        if existing is not None:
+            return key, doc_id, {"existing": existing, "digest": digest}, None
+        placeholder = {
+            "id": doc_id,
+            "userId": principal.user_id,
+            "key": key,
+            "operation": operation,
+            "requestDigest": digest,
+            "status": "pending",
+            "createdAt": iso(utc_now()),
+        }
+        created = await self._store.create_if_absent_async("idempotencyKeys", placeholder)
+        if not created:
+            existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
+            return key, doc_id, {"existing": existing, "digest": digest}, None
+        return key, doc_id, {"digest": digest, "status": "pending"}, None
+
+    async def _idempotency_replay(
+        self,
+        principal: AuthenticatedPrincipal,
+        entry: dict[str, Any] | None,
+        request_id: str,
+        *,
+        operation: str,
+        household_id: str | None,
+        chronicle_id: str | None,
+    ) -> BffResult | None:
+        if not entry or "existing" not in entry:
+            return None
+        existing = entry.get("existing")
+        if not isinstance(existing, dict):
+            return _json_error(409, "Idempotent request is still being processed")
+        if existing.get("requestDigest") != entry.get("digest"):
+            return _json_error(409, "Idempotency-Key was reused with a different request")
+        if existing.get("status") == "pending":
+            return _json_error(409, "Idempotent request is still being processed")
+        result_data = existing.get("result")
+        if isinstance(result_data, dict):
+            result = _json_result(int(existing.get("statusCode", 200)), result_data)
+        else:
+            resource_id = existing.get("resourceId")
+            resource = (
+                await self._store.find_async("memories", resource_id, chronicle_id)
+                if resource_id
+                else None
+            )
+            if resource is None:
+                return _json_error(409, "Idempotent resource is unavailable")
+            result = _json_result(int(existing.get("statusCode", 200)), resource)
+        return await self._finish(
+            principal,
+            result,
+            request_id,
+            operation=f"{operation}.replay",
+            resource_type="memory",
+            resource_id=existing.get("resourceId"),
+            household_id=household_id,
+            chronicle_id=chronicle_id,
+        )
+
+    async def _complete_idempotency(
+        self,
+        principal: AuthenticatedPrincipal,
+        doc_id: str | None,
+        digest: str | None,
+        *,
+        resource_id: str,
+        status_code: int,
+        result_data: dict[str, Any] | None = None,
+    ) -> None:
+        if doc_id is None or digest is None:
+            return
+        document: dict[str, Any] = {
+            "id": doc_id,
+            "userId": principal.user_id,
+            "status": "completed",
+            "resourceId": resource_id,
+            "statusCode": status_code,
+            "requestDigest": digest,
+            "completedAt": iso(utc_now()),
+        }
+        if result_data is not None:
+            document["result"] = result_data
+        await self._store.upsert_async("idempotencyKeys", document)
+
+    async def _cancel_idempotency(self, doc_id: str | None, user_id: str) -> None:
+        if doc_id is not None:
+            await self._store.delete_async("idempotencyKeys", doc_id, user_id)
+
+    async def list_chronicles_async(
+        self, principal: AuthenticatedPrincipal, request: Any
+    ) -> BffResult:
+        request_id = _request_id(request)
+        denied = self._scope_denied(principal, SCOPE_MEMORY_READ)
+        if denied is not None:
+            return _with_headers(denied, {"X-Request-Id": request_id})
+        rate_error = self._rate_or_error(principal)
+        if rate_error is not None:
+            return _with_headers(rate_error, {"X-Request-Id": request_id})
+        grants = await self._grants.list_async(principal)
+        by_chronicle: dict[str, dict[str, Any]] = {}
+        for grant in grants:
+            chronicle_id = read_string(grant, "chronicleId")
+            household_id = read_string(grant, "householdId")
+            scopes = grant.get("scopes")
+            if not chronicle_id or not household_id or not isinstance(scopes, list):
+                continue
+            if SCOPE_MEMORY_READ not in scopes:
+                continue
+            chronicle = await self._store.find_async("chronicles", chronicle_id, None)
+            if chronicle is None or is_deleted(chronicle):
+                continue
+            membership = await self._authorization.request_scope().find_membership_async(
+                principal, household_id
+            )
+            if membership is None:
+                continue
+            entry = by_chronicle.setdefault(
+                chronicle_id,
+                {
+                    "id": chronicle_id,
+                    "name": read_string(chronicle, "name") or "",
+                    "householdId": household_id,
+                    "scopes": set(),
+                },
+            )
+            entry["scopes"].update(str(scope) for scope in scopes if isinstance(scope, str))
+        chronicles = [
+            {**entry, "scopes": sorted(entry["scopes"])} for entry in by_chronicles(by_chronicle)
+        ]
+        result = _json_result(200, {"chronicles": chronicles})
+        return await self._finish(
+            principal,
+            result,
+            request_id,
+            operation="chronicles.list",
+            resource_type="chronicle",
+            resource_id=None,
+            household_id=None,
+            chronicle_id=None,
+        )
+
+    async def _write_context(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        scope: str,
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        context, error = await self._context_for_chronicle(principal, chronicle_id, scope)
+        if error is not None or context is None:
+            return None, error
+        if not context["membership"].role.can_contribute:
+            return None, _json_error(403, "Forbidden")
+        rate_error = self._rate_or_error(principal)
+        if rate_error is not None:
+            return None, rate_error
+        return context, None
+
+    async def _memory_write_input(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        request: Any,
+        *,
+        creating: bool,
+    ) -> tuple[
+        dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, BffResult | None
+    ]:
+        context, error = await self._write_context(principal, chronicle_id, SCOPE_MEMORY_WRITE)
+        if error is not None or context is None:
+            return None, None, None, error
+        payload, body_error = self._parse_body(request.body)
+        if body_error is not None or payload is None:
+            return context, None, None, body_error or _json_error(400, _INVALID_REQUEST_BODY)
+        normalized, validation_error = self._validate_memory_payload(
+            payload, creating=creating, role=context["membership"].role
+        )
+        if validation_error is not None or normalized is None:
+            return context, payload, None, validation_error or _json_error(422, _INVALID_REQUEST)
+        return context, payload, normalized, None
+
+    async def _update_target(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        household_id: str,
+        request: Any,
+    ) -> tuple[Any | None, BffResult | None]:
+        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
+        if current is None:
+            return None, _json_error(404, _NOT_FOUND)
+        decision = await self._authorization.request_scope().authorize_async(
+            principal, "memories", "PATCH", household_id, current.document, chronicle_id
+        )
+        if not decision.allowed:
+            return None, _json_error(decision.status_code, decision.message)
+        expected = _unquote_etag(request.header("If-Match") if hasattr(request, "header") else None)
+        if expected is None:
+            return None, _json_error(428, "If-Match header is required")
+        if expected != current.version:
+            return None, _json_error(412, "ETag conflict")
+        return current, None
+
+    async def _media_upload_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        from .upload import BffMultipartParser
+
+        context, error = await self._write_context(principal, chronicle_id, SCOPE_MEDIA_WRITE)
+        if error is not None or context is None:
+            return None, error
+        denied_memory = self._scope_denied(principal, SCOPE_MEMORY_WRITE)
+        if denied_memory is not None:
+            return context, denied_memory
+        parsed = await BffMultipartParser.parse_async(request.header("Content-Type"), request.body)
+        if parsed.too_large:
+            return context, _json_error(413, "Upload exceeds maximum size")
+        if parsed.form is None or parsed.form.file is None:
+            return context, _json_error(422, "file is required")
+        fields = parsed.form.fields
+        if (fields.get("chronicle_id") or "").strip() != chronicle_id or (
+            fields.get("memory_id") or ""
+        ).strip() != memory_id:
+            return context, _json_error(422, "chronicle_id and memory_id must match the path")
+        return context, None
+
+    async def _transcript_preflight(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, BffResult | None]:
+        context, error = await self._write_context(principal, chronicle_id, SCOPE_TRANSCRIPT_WRITE)
+        if error is not None or context is None:
+            return None, None, error
+        memory = await self._store.find_async("memories", memory_id, chronicle_id)
+        if memory is None or is_deleted(memory):
+            return context, None, _json_error(404, _NOT_FOUND)
+        decision = await self._authorization.request_scope().authorize_async(
+            principal, "memories", "GET", context["householdId"], memory, chronicle_id
+        )
+        if not decision.allowed:
+            return context, None, _json_error(decision.status_code, decision.message)
+        payload, body_error = self._parse_body(request.body)
+        if body_error is not None or payload is None:
+            return context, None, body_error or _json_error(400, _INVALID_REQUEST_BODY)
+        normalized, validation_error = self._validate_transcript_payload(payload)
+        if validation_error is not None or normalized is None:
+            return context, None, validation_error or _json_error(422, _INVALID_REQUEST)
+        return context, {"payload": payload, "normalized": normalized}, None
+
+    async def _finish_error(
+        self,
+        principal: AuthenticatedPrincipal | None,
+        error: BffResult,
+        request_id: str,
+        *,
+        operation: str,
+        resource_type: str,
+        resource_id: str | None,
+        household_id: str | None,
+        chronicle_id: str | None,
+        grant_id: str | None = None,
+    ) -> BffResult:
+        return await self._finish(
+            principal,
+            error,
+            request_id,
+            operation=operation,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            household_id=household_id,
+            chronicle_id=chronicle_id,
+            grant_id=grant_id,
+        )
+
+    async def _finish_input_error(
+        self,
+        principal: AuthenticatedPrincipal,
+        error: BffResult,
+        request_id: str,
+        *,
+        operation: str,
+        resource_type: str,
+        resource_id: str | None,
+        context: dict[str, Any] | None,
+        chronicle_id: str | None,
+    ) -> BffResult:
+        household_id = context.get("householdId") if isinstance(context, dict) else None
+        grant = context.get("grant") if isinstance(context, dict) else None
+        return await self._finish_error(
+            principal,
+            error,
+            request_id,
+            operation=operation,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            household_id=household_id,
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(grant),
+        )
+
+    async def create_memory_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, payload, normalized, error = await self._memory_write_input(
+            principal, chronicle_id, request, creating=True
+        )
+        if error is not None or context is None or payload is None or normalized is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(422, _INVALID_REQUEST),
+                request_id,
+                operation=_OP_MEMORIES_CREATE,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        key, doc_id, idem, idem_error = await self._begin_idempotency(
+            principal, request, _OP_MEMORIES_CREATE, {"chronicleId": chronicle_id, **payload}
+        )
+        if idem_error is not None:
+            return await self._finish_input_error(
+                principal,
+                idem_error,
+                request_id,
+                operation=_OP_MEMORIES_CREATE,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        replay = await self._idempotency_replay(
+            principal,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_CREATE,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+        )
+        if replay is not None:
+            return replay
+        write_request = await self._build_memory_write_request(
+            principal, context, chronicle_id, normalized, key
+        )
+        try:
+            saved = await self._memory_writer.process_async(write_request)
+        except Exception:
+            await self._cancel_idempotency(doc_id, principal.user_id)
+            return await self._finish_input_error(
+                principal,
+                _json_error(500, "Memory persistence failed"),
+                request_id,
+                operation=_OP_MEMORIES_CREATE,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        version = await self._current_version("memories", saved.id, chronicle_id)
+        result = _with_headers(_json_result(201, saved.to_dict()), _etag_headers(version))
+        if isinstance(idem, dict):
+            await self._complete_idempotency(
+                principal, doc_id, idem.get("digest"), resource_id=saved.id, status_code=201
+            )
+        audited = await self._finish(
+            principal,
+            result,
+            request_id,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+            resource_id=saved.id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+        if audited.status_code >= 500:
+            await self._cancel_idempotency(doc_id, principal.user_id)
+        return audited
+
+    async def _build_memory_write_request(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        normalized: dict[str, Any],
+        key: str | None,
+    ) -> MemoryWriteRequest:
+        contributor_id = context["membership"].contributor_id
+        contributor = await self._store.find_async(
+            "contributors", contributor_id, context["householdId"]
+        )
+        memory_id = (
+            str(
+                Uuid5.create(
+                    f"memory-idem|{principal.identity_provider.lower()}|{principal.user_id}|{key}"
+                )
+            )
+            if key
+            else None
+        )
+        return MemoryWriteRequest(
+            chronicle_id=chronicle_id,
+            contributor_id=contributor_id,
+            alias=_contributor_alias(contributor, chronicle_id, principal),
+            text=normalized["text"],
+            household_id=context["householdId"],
+            id=memory_id,
+            date=normalized.get("date"),
+            topic=normalized.get("topic"),
+            milestone=normalized.get("milestone"),
+            author_name=_contributor_name(contributor, principal),
+            author_relation=_contributor_relation(contributor),
+            is_private=bool(normalized.get("isPrivate", False)),
+            tags=tuple(normalized.get("tags", ())),
+            source="contributor-api",
+        )
+
+    async def list_memories_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, error = await self._context_for_chronicle(
+            principal, chronicle_id, SCOPE_MEMORY_READ
+        )
+        if error is not None or context is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(403, "Forbidden"),
+                request_id,
+                operation=_OP_MEMORIES_SEARCH,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        rate_error = self._rate_or_error(principal)
+        if rate_error is not None:
+            return await self._finish_input_error(
+                principal,
+                rate_error,
+                request_id,
+                operation=_OP_MEMORIES_SEARCH,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        filters, bounds_error = _parse_search_bounds(request.query())
+        if bounds_error is not None:
+            return await self._finish_input_error(
+                principal,
+                bounds_error,
+                request_id,
+                operation=_OP_MEMORIES_SEARCH,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        crud_result = await self._crud.collection_async(
+            principal, "memories", "GET", {"chronicleId": chronicle_id}, None
+        )
+        if crud_result.status_code != 200:
+            return await self._finish_input_error(
+                principal,
+                crud_result,
+                request_id,
+                operation=_OP_MEMORIES_SEARCH,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        documents = json.loads(crud_result.body)
+        filtered = [doc for doc in documents if _matches_search(doc, filters)]
+        filtered.sort(
+            key=lambda doc: (memory_timestamp(doc), read_string(doc, "id") or ""), reverse=True
+        )
+        offset, limit = filters["offset"], filters["limit"]
+        response = _json_result(
+            200,
+            {
+                "items": filtered[offset : offset + limit],
+                "limit": limit,
+                "offset": offset,
+                "hasMore": offset + limit < len(filtered),
+                "total": len(filtered),
+            },
+        )
+        return await self._finish(
+            principal,
+            response,
+            request_id,
+            operation=_OP_MEMORIES_SEARCH,
+            resource_type="memory",
+            resource_id=None,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+        )
+
+    async def get_memory_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, error = await self._read_context(principal, chronicle_id, memory_id, request)
+        if error is not None or context is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(403, "Forbidden"),
+                request_id,
+                operation="memories.get",
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        read = await self._crud.item_async(
+            principal, "memories", memory_id, "GET", {"chronicleId": chronicle_id}, None
+        )
+        if read.status_code == 200:
+            version = await self._current_version("memories", memory_id, chronicle_id)
+            read = _with_headers(read, _etag_headers(version))
+        return await self._finish(
+            principal,
+            read,
+            request_id,
+            operation="memories.get",
+            resource_type="memory",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+        )
+
+    async def _read_context(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> tuple[dict[str, Any] | None, BffResult | None]:
+        _ = memory_id
+        context, error = await self._context_for_chronicle(
+            principal, chronicle_id, SCOPE_MEMORY_READ
+        )
+        if error is not None:
+            return None, error
+        rate_error = self._rate_or_error(principal)
+        if rate_error is not None:
+            return context, rate_error
+        _ = request
+        return context, None
+
+    async def update_memory_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, payload, normalized, error = await self._memory_write_input(
+            principal, chronicle_id, request, creating=False
+        )
+        if error is not None or context is None or payload is None or normalized is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(422, _INVALID_REQUEST),
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        key, doc_id, idem, idem_error = await self._begin_idempotency(
+            principal,
+            request,
+            _OP_MEMORIES_UPDATE,
+            {"chronicleId": chronicle_id, "memoryId": memory_id, **payload},
+        )
+        if idem_error is not None:
+            return await self._finish_input_error(
+                principal,
+                idem_error,
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        replay = await self._idempotency_replay(
+            principal,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_UPDATE,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+        )
+        if replay is not None:
+            return replay
+        current, target_error = await self._update_target(
+            principal, chronicle_id, memory_id, context["householdId"], request
+        )
+        if target_error is not None or current is None:
+            await self._cancel_idempotency(doc_id, principal.user_id)
+            return await self._finish_input_error(
+                principal,
+                target_error or _json_error(404, _NOT_FOUND),
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        candidate = dict(current.document)
+        _apply_memory_updates(candidate, normalized)
+        candidate.pop("_etag", None)
+        candidate["updatedAt"] = iso(utc_now())
+        replaced = await self._store.replace_if_version_async(
+            "memories", candidate, current.version
+        )
+        if replaced is None:
+            await self._cancel_idempotency(doc_id, principal.user_id)
+            return await self._finish_input_error(
+                principal,
+                _json_error(409, "Concurrent update conflict"),
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        response = _with_headers(
+            _json_result(200, replaced.document), _etag_headers(replaced.version)
+        )
+        if isinstance(idem, dict):
+            await self._complete_idempotency(
+                principal, doc_id, idem.get("digest"), resource_id=memory_id, status_code=200
+            )
+        _ = key
+        return await self._finish(
+            principal,
+            response,
+            request_id,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def attach_media_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, media_error = await self._media_upload_request(
+            principal, chronicle_id, memory_id, request
+        )
+        if media_error is not None or context is None:
+            return await self._finish_input_error(
+                principal,
+                media_error or _json_error(422, "Invalid upload"),
+                request_id,
+                operation=_OP_MEDIA_ATTACH,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        from .upload import BffMultipartParser
+
+        parsed = await BffMultipartParser.parse_async(request.header("Content-Type"), request.body)
+        assert parsed.form is not None and parsed.form.file is not None
+        digest = hashlib.sha256(parsed.form.file.data).hexdigest()
+        _key, doc_id, idem, idem_error = await self._begin_idempotency(
+            principal,
+            request,
+            _OP_MEDIA_ATTACH,
+            {
+                "chronicleId": chronicle_id,
+                "memoryId": memory_id,
+                "hash": digest,
+                "size": parsed.form.file.size,
+            },
+        )
+        if idem_error is not None:
+            return await self._finish_input_error(
+                principal,
+                idem_error,
+                request_id,
+                operation=_OP_MEDIA_ATTACH,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        replay = await self._idempotency_replay(
+            principal,
+            idem,
+            request_id,
+            operation=_OP_MEDIA_ATTACH,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+        )
+        if replay is not None:
+            return replay
+        result = await self._upload.upload_async(
+            principal, request.header("Content-Type"), request.body
+        )
+        if result.status_code == 200:
+            if isinstance(idem, dict):
+                await self._complete_idempotency(
+                    principal,
+                    doc_id,
+                    idem.get("digest"),
+                    resource_id=memory_id,
+                    status_code=200,
+                    result_data=json.loads(result.body),
+                )
+        else:
+            await self._cancel_idempotency(doc_id, principal.user_id)
+        return await self._finish(
+            principal,
+            result,
+            request_id,
+            operation=_OP_MEDIA_ATTACH,
+            resource_type="media",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def get_media_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, error = await self._context_for_chronicle(
+            principal, chronicle_id, SCOPE_MEDIA_READ
+        )
+        if error is not None or context is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(403, "Forbidden"),
+                request_id,
+                operation=_OP_MEDIA_GET,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        rate_error = self._rate_or_error(principal)
+        if rate_error is not None:
+            return await self._finish_input_error(
+                principal,
+                rate_error,
+                request_id,
+                operation=_OP_MEDIA_GET,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        result = await self._media.get_async(
+            principal, memory_id, {**request.query(), "chronicleId": chronicle_id}
+        )
+        return await self._finish(
+            principal,
+            result,
+            request_id,
+            operation=_OP_MEDIA_GET,
+            resource_type="media",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+        )
+
+    async def submit_transcript_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        chronicle_id: str,
+        memory_id: str,
+        request: Any,
+    ) -> BffResult:
+        request_id = _request_id(request)
+        context, data, error = await self._transcript_preflight(
+            principal, chronicle_id, memory_id, request
+        )
+        if error is not None or context is None or data is None:
+            return await self._finish_input_error(
+                principal,
+                error or _json_error(422, "Invalid transcript"),
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        payload, normalized = data["payload"], data["normalized"]
+        key, doc_id, idem, idem_error = await self._begin_idempotency(
+            principal,
+            request,
+            _OP_TRANSCRIPT_SUBMIT,
+            {"chronicleId": chronicle_id, "memoryId": memory_id, **payload},
+        )
+        if idem_error is not None:
+            return await self._finish_input_error(
+                principal,
+                idem_error,
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        replay = await self._idempotency_replay(
+            principal,
+            idem,
+            request_id,
+            operation=_OP_TRANSCRIPT_SUBMIT,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+        )
+        if replay is not None:
+            return replay
+        transcript_id = _transcript_id(principal, chronicle_id, memory_id, normalized, key)
+        existing = await self._store.find_async("transcripts", transcript_id, chronicle_id)
+        if existing is not None:
+            if isinstance(idem, dict):
+                await self._complete_idempotency(
+                    principal,
+                    doc_id,
+                    idem.get("digest"),
+                    resource_id=transcript_id,
+                    status_code=200,
+                )
+            return await self._finish(
+                principal,
+                _json_result(200, existing),
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=transcript_id,
+                household_id=context["householdId"],
+                chronicle_id=chronicle_id,
+                grant_id=_grant_id(context["grant"]),
+            )
+        transcript = _build_transcript(
+            transcript_id, context, principal, chronicle_id, memory_id, normalized
+        )
+        await self._store.upsert_async("transcripts", transcript)
+        version = await self._current_version("transcripts", transcript_id, chronicle_id)
+        result = _with_headers(_json_result(201, transcript), _etag_headers(version))
+        if isinstance(idem, dict):
+            await self._complete_idempotency(
+                principal,
+                doc_id,
+                idem.get("digest"),
+                resource_id=transcript_id,
+                status_code=201,
+            )
+        return await self._finish(
+            principal,
+            result,
+            request_id,
+            operation=_OP_TRANSCRIPT_SUBMIT,
+            resource_type="transcript",
+            resource_id=transcript_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def _current_version(self, entity: str, document_id: str, partition_key: str) -> str:
+        current = await self._store.find_versioned_async(entity, document_id, partition_key)
+        return current.version if current is not None else ""
+
+
+def by_chronicles(values: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    return [values[key] for key in sorted(values)]
+
+
+def _grant_id(grant: Any) -> str | None:
+    if isinstance(grant, GrantAuthorization):
+        return read_string(grant.grant, "id")
+    return None
+
+
+def _etag_headers(version: str | None) -> dict[str, str]:
+    return {"ETag": f'"{version}"'} if version else {}
+
+
+def _contributor_alias(
+    contributor: dict[str, Any] | None, chronicle_id: str, principal: AuthenticatedPrincipal
+) -> str:
+    if contributor is not None:
+        alias = display_alias_for(contributor.get("displayAlias"), chronicle_id)
+        if alias:
+            return alias
+        name = read_string(contributor, "name")
+        if name and name.strip():
+            return name.strip()
+    return principal.user_details.strip() or principal.user_id
+
+
+def _contributor_name(contributor: dict[str, Any] | None, principal: AuthenticatedPrincipal) -> str:
+    if contributor is not None:
+        name = read_string(contributor, "name")
+        if name and name.strip():
+            return name.strip()
+    return principal.user_details.strip() or principal.user_id
+
+
+def _contributor_relation(contributor: dict[str, Any] | None) -> str:
+    if contributor is None:
+        return ""
+    return (
+        read_string(contributor, "canonicalRelation") or read_string(contributor, "relation") or ""
+    )
+
+
+def _validate_private_field(
+    payload: dict[str, Any], normalized: dict[str, Any], role: MemoryWellRole
+) -> BffResult | None:
+    if "isPrivate" not in payload:
+        return None
+    if not isinstance(payload["isPrivate"], bool):
+        return _json_error(422, "isPrivate must be a boolean")
+    if role is not MemoryWellRole.OWNER:
+        return _json_error(403, "Only Owners may set isPrivate")
+    normalized["isPrivate"] = payload["isPrivate"]
+    return None
+
+
+def _validate_optional_fields(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    for field, limit in (("topic", 100), ("milestone", 200)):
+        error = _validate_optional_text(payload, normalized, field, limit)
+        if error is not None:
+            return error
+    return None
+
+
+def _validate_transcript_text(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return _json_error(422, _TEXT_REQUIRED)
+    if len(text) > _MAX_TRANSCRIPT:
+        return _json_error(422, "text is too long")
+    normalized["text"] = text
+    return None
+
+
+def _validate_transcript_language(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    language = payload.get("language")
+    if language is None:
+        return None
+    if not isinstance(language, str) or not language.strip() or len(language.strip()) > 32:
+        return _json_error(422, "language is invalid")
+    normalized["language"] = language.strip()
+    return None
+
+
+def _validate_transcript_source(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    source = payload.get("source")
+    if source is None:
+        return None
+    if not isinstance(source, str) or not source.strip() or len(source.strip()) > 64:
+        return _json_error(422, "source is invalid")
+    normalized["source"] = source.strip()
+    return None
+
+
+def _validate_transcript_duration(
+    payload: dict[str, Any], normalized: dict[str, Any]
+) -> BffResult | None:
+    duration = payload.get("durationSeconds")
+    if duration is None:
+        return None
+    if isinstance(duration, bool) or not isinstance(duration, int | float):
+        return _json_error(422, "durationSeconds is invalid")
+    if duration < 0 or duration > 86400:
+        return _json_error(422, "durationSeconds is out of range")
+    normalized["durationSeconds"] = float(duration)
+    return None
+
+
+def _transcript_id(
+    _principal: AuthenticatedPrincipal,
+    chronicle_id: str,
+    memory_id: str,
+    normalized: dict[str, Any],
+    _key: str | None,
+) -> str:
+    digest = hashlib.sha256(normalized["text"].encode()).hexdigest()
+    return str(Uuid5.create(f"transcript|{chronicle_id}|{memory_id}|{digest}"))
+
+
+def _build_transcript(
+    transcript_id: str,
+    context: dict[str, Any],
+    principal: AuthenticatedPrincipal,
+    chronicle_id: str,
+    memory_id: str,
+    normalized: dict[str, Any],
+) -> dict[str, Any]:
+    now = iso(utc_now())
+    return {
+        "id": transcript_id,
+        "householdId": context["householdId"],
+        "chronicleId": chronicle_id,
+        "memoryId": memory_id,
+        "contributorId": context["membership"].contributor_id,
+        "userId": principal.user_id,
+        "identityProvider": principal.identity_provider,
+        "source": normalized.get("source") or "contributor",
+        "text": normalized["text"],
+        "language": normalized.get("language"),
+        "durationSeconds": normalized.get("durationSeconds"),
+        "status": "submitted",
+        "createdAt": now,
+        "updatedAt": now,
+    }
+
+
+def _validate_text_field(
+    payload: dict[str, Any], normalized: dict[str, Any], creating: bool
+) -> BffResult | None:
+    if "text" not in payload:
+        if creating:
+            return _json_error(422, _TEXT_REQUIRED)
+        return None
+    text = payload["text"]
+    if not isinstance(text, str) or not text.strip():
+        return _json_error(422, "text must be a non-empty string")
+    if len(text) > _MAX_TEXT:
+        return _json_error(422, "text is too long")
+    normalized["text"] = text
+    return None
+
+
+def _validate_optional_text(
+    payload: dict[str, Any], normalized: dict[str, Any], field: str, limit: int
+) -> BffResult | None:
+    if field not in payload:
+        return None
+    value = payload[field]
+    if value is None:
+        normalized[field] = None
+        return None
+    if not isinstance(value, str):
+        return _json_error(422, f"{field} must be a string")
+    if len(value) > limit:
+        return _json_error(422, f"{field} is too long")
+    normalized[field] = value.strip()
+    return None
+
+
+def _validate_date(payload: dict[str, Any], normalized: dict[str, Any]) -> BffResult | None:
+    if "date" not in payload:
+        return None
+    value = payload["date"]
+    if value is None:
+        normalized["date"] = None
+        return None
+    if not isinstance(value, str) or not _DATE_PATTERN.match(value):
+        return _json_error(422, "date must be YYYY-MM-DD")
+    try:
+        datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return _json_error(422, "date is invalid")
+    normalized["date"] = value
+    return None
+
+
+def _validate_tags(payload: dict[str, Any], normalized: dict[str, Any]) -> BffResult | None:
+    if "tags" not in payload:
+        return None
+    tags = payload["tags"]
+    if not isinstance(tags, list):
+        return _json_error(422, "tags must be a list")
+    if len(tags) > _MAX_TAGS:
+        return _json_error(422, "too many tags")
+    normalized_tags: list[str] = []
+    for item in tags:
+        if not isinstance(item, str) or not item.strip() or len(item.strip()) > _MAX_TAG_LENGTH:
+            return _json_error(422, "invalid tag")
+        if item.strip() not in normalized_tags:
+            normalized_tags.append(item.strip())
+    normalized["tags"] = normalized_tags
+    return None
+
+
+def _parse_date_bound(query: dict[str, str], name: str) -> tuple[datetime | None, BffResult | None]:
+    raw = (query.get(name) or "").strip()
+    if not raw:
+        return None, None
+    parsed = parse_memory_filter_time(raw)
+    if parsed is None:
+        return None, _json_error(422, f"Invalid {name} date")
+    return parsed, None
+
+
+def _parse_paging_value(
+    query: dict[str, str], name: str, default: int, minimum: int, maximum: int
+) -> tuple[int, BffResult | None]:
+    raw = (query.get(name) or "").strip()
+    if not raw:
+        return default, None
+    if not raw.isdigit():
+        return default, _json_error(422, f"Invalid {name}")
+    value = int(raw)
+    if value < minimum or value > maximum:
+        return default, _json_error(422, f"Invalid {name}")
+    return value, None
+
+
+def _parse_search_bounds(query: dict[str, str]) -> tuple[dict[str, Any], BffResult | None]:
+    q = (query.get("q") or "").strip()
+    tag = (query.get("tag") or "").strip()
+    if len(q) > 200 or len(tag) > 50:
+        return {}, _json_error(422, "Search filter is too long")
+    filters: dict[str, Any] = {
+        "q": q,
+        "tag": tag,
+        "from": None,
+        "to": None,
+        "limit": _DEFAULT_LIMIT,
+        "offset": 0,
+    }
+    for name in ("from", "to"):
+        parsed, error = _parse_date_bound(query, name)
+        if error is not None:
+            return {}, error
+        filters[name] = parsed
+    limit, error = _parse_paging_value(query, "limit", _DEFAULT_LIMIT, 1, _MAX_LIMIT)
+    if error is not None:
+        return {}, error
+    offset, error = _parse_paging_value(query, "offset", 0, 0, _MAX_OFFSET)
+    if error is not None:
+        return {}, error
+    filters["limit"], filters["offset"] = limit, offset
+    return filters, None
+
+
+def _document_text_fields(document: dict[str, Any]) -> list[str]:
+    fields = [
+        read_string(document, "text") or "",
+        read_string(document, "body") or "",
+        read_string(document, "topic") or "",
+        read_string(document, "authorAlias") or "",
+    ]
+    raw_tags = document.get("tags")
+    if isinstance(raw_tags, list):
+        fields.extend(str(tag) for tag in raw_tags)
+    return fields
+
+
+def _matches_text_query(document: dict[str, Any], query: str) -> bool:
+    if not query:
+        return True
+    needle = query.lower()
+    return any(needle in value.lower() for value in _document_text_fields(document))
+
+
+def _matches_tag_filter(document: dict[str, Any], tag: str) -> bool:
+    if not tag:
+        return True
+    raw_tags = document.get("tags")
+    tags = {str(item).casefold() for item in raw_tags} if isinstance(raw_tags, list) else set()
+    return tag.casefold() in tags
+
+
+def _matches_date_range(document: dict[str, Any], start: Any, end: Any) -> bool:
+    if start is None and end is None:
+        return True
+    date_value = read_string(document, "date")
+    parsed = parse_memory_filter_time(date_value) if date_value else None
+    if parsed is None:
+        parsed = memory_timestamp(document)
+    return not ((start is not None and parsed < start) or (end is not None and parsed > end))
+
+
+def _matches_search(document: dict[str, Any], filters: dict[str, Any]) -> bool:
+    return (
+        _matches_text_query(document, filters["q"])
+        and _matches_tag_filter(document, filters["tag"])
+        and _matches_date_range(document, filters["from"], filters["to"])
+    )
+
+
+def _apply_memory_updates(document: dict[str, Any], normalized: dict[str, Any]) -> None:
+    for field, value in normalized.items():
+        if field == "text":
+            document["text"] = value
+            document["body"] = value
+        elif field == "milestone":
+            document["milestone"] = value
+            document["milestoneChapter"] = value
+        else:
+            document[field] = value

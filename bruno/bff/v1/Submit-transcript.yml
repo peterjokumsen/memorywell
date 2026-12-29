@@ -1,0 +1,33 @@
+info:
+  name: Submit transcript
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: '{{bff_url}}/api/v1/chronicles/{{chronicle_id}}/memories/{{memory_id}}/transcript'
+  auth: bearer
+
+auth:
+  bearer:
+    token: '{{contributor_access_token}}'
+
+headers:
+  - name: Idempotency-Key
+    value: '{{$randomUUID}}'
+
+body:
+  type: json
+  content: |
+    {
+      "text": "Optional synthetic transcript",
+      "language": "en",
+      "durationSeconds": 12
+    }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

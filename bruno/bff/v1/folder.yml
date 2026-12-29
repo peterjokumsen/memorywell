@@ -1,7 +1,7 @@
 info:
-  name: prompts
+  name: Contributor API v1
   type: folder
-  seq: 1
+  seq: 10
 
 request:
   auth: inherit

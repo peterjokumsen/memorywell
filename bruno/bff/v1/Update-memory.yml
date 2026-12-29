@@ -1,0 +1,34 @@
+info:
+  name: Update memory
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: '{{bff_url}}/api/v1/chronicles/{{chronicle_id}}/memories/{{memory_id}}'
+  auth: bearer
+
+auth:
+  bearer:
+    token: '{{contributor_access_token}}'
+
+headers:
+  - name: If-Match
+    value: '"{{memory_etag}}"'
+  - name: Idempotency-Key
+    value: '{{$randomUUID}}'
+
+body:
+  type: json
+  content: |
+    {
+      "text": "Updated synthetic API memory",
+      "tags": ["synthetic", "reviewed"]
+    }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

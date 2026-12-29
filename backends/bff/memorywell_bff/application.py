@@ -63,6 +63,31 @@ class BffApplication:
     memory_writer: Any
     authentication: BffAuthentication
     integrations: Any
+    contributor: Any
+
+
+def _contributor_service(
+    store: Any,
+    authorization: BffAuthorizationService,
+    memory_writer: Any,
+    upload: Any,
+    media: Any,
+    crud: Any,
+    config: Settings,
+) -> Any:
+    from memorywell_core.integrations import configured_contributor_scopes
+
+    from .contributor_api import ContributorApiService
+
+    return ContributorApiService(
+        store,
+        authorization,
+        memory_writer,
+        upload,
+        media,
+        crud,
+        allowed_scopes=configured_contributor_scopes(config),
+    )
 
 
 def _memory_repository(store: Any) -> Any:
@@ -142,6 +167,17 @@ def create_bff_application(
     media_storage = LazyBffService(lambda: _media_storage(config, media_store))
     upload = LazyBffService(lambda: _upload_service(authorization, media_storage, store))
     media = LazyBffService(lambda: _media_service(store, authorization, media_storage))
+    contributor = LazyBffService(
+        lambda: _contributor_service(
+            store,
+            authorization,
+            memory_writer_service,
+            upload,
+            media,
+            crud,
+            config,
+        )
+    )
     legacy = BffLegacyMemoryService(crud)
     resolved_authentication: BffAuthentication = (
         authentication
@@ -174,6 +210,7 @@ def create_bff_application(
         store=store,
         authentication=resolved_authentication,
         integrations=integrations,
+        contributor=contributor,
     )
     return BffApplication(
         handlers=handlers,
@@ -188,4 +225,5 @@ def create_bff_application(
         memory_writer=memory_writer_service,
         authentication=resolved_authentication,
         integrations=integrations,
+        contributor=contributor,
     )
