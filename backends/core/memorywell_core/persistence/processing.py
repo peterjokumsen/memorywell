@@ -215,13 +215,29 @@ class GuardianProcessingService:
         self._chat_client = chat_client
         self._events = events
 
-    async def process_async(self, memory: MemoryDocument) -> MemoryDocument:
+    @property
+    def repository(self) -> MemoryRepository:
+        return self._repository
+
+    async def _unavailable_result(
+        self,
+        memory: MemoryDocument,
+        error: AiQuotaExceededError | InvalidOperationError,
+        defer_unavailable: bool,
+    ) -> MemoryDocument:
+        if not defer_unavailable:
+            raise error
+        return await self.defer_for_quota_async(memory)
+
+    async def process_async(
+        self, memory: MemoryDocument, *, defer_unavailable: bool = True
+    ) -> MemoryDocument:
         content = memory.content
         try:
             with AiCallContext.begin(memory.household_id, "guardian"):
                 score = await Guardian.score_async(content, self._chat_client)
-        except (AiQuotaExceededError, InvalidOperationError):
-            return await self.defer_for_quota_async(memory)
+        except (AiQuotaExceededError, InvalidOperationError) as error:
+            return await self._unavailable_result(memory, error, defer_unavailable)
         status = "clean"
         flag_id: str | None = None
         if score.flagged:
@@ -249,9 +265,11 @@ class GuardianProcessingService:
                     flag_id = alias_result.flag_id
                 if status == "clean":
                     status = "alias-pending"
+        memory.change_feed_attempts = 0
         updates: dict[str, Any] = {
             "updatedAt": iso(utc_now()),
             "changeFeedProcessed": True,
+            "changeFeedAttempts": 0,
             "guardianStatus": status,
             "guardianFlagId": flag_id,
         }
@@ -285,17 +303,30 @@ class GuardianProcessingService:
         }
         await self._documents.upsert_async("flags", flag_document)
 
-    async def defer_for_quota_async(self, memory: MemoryDocument) -> MemoryDocument:
+    async def defer_for_quota_async(
+        self,
+        memory: MemoryDocument,
+        *,
+        change_feed_attempts: int | None = None,
+        emit_event: bool | None = None,
+    ) -> MemoryDocument:
+        should_emit = emit_event
+        if should_emit is None:
+            should_emit = memory.guardian_status != "quota-deferred"
         updates: dict[str, Any] = {
             "guardianStatus": "quota-deferred",
             "changeFeedProcessed": False,
             "updatedAt": iso(utc_now()),
         }
+        if change_feed_attempts is not None:
+            updates["changeFeedAttempts"] = change_feed_attempts
         if memory.embedding is not None:
             updates["embedding"] = list(memory.embedding)
         saved = await self._repository.update_fields_async(memory.id, memory.chronicle_id, updates)
         if saved is None:
             return memory
+        if not should_emit:
+            return saved
         event = Guardian.emit_memory_flagged(
             saved.id,
             GuardianScore(safety=1, reasons=("ai-quota-deferred",)),
@@ -567,57 +598,135 @@ class DigestService:
 
 
 class MemoryChangeFeedProcessor:
+    MAX_DEFERRED_ATTEMPTS = 3
+    MAX_RECOVERY_BATCH = 5
+
     def __init__(
         self,
         embedding_client: Any,
         guardian: GuardianProcessingService,
         logger: logging.Logger | None = None,
+        repository: MemoryRepository | None = None,
     ) -> None:
         self._embedding_client = embedding_client
         self._guardian = guardian
         self._logger = logger
+        self._repository = repository or getattr(guardian, "repository", None)
 
-    async def process_async(self, documents: Iterable[Any]) -> int:
-        processed = 0
-        for document in documents:
-            processed += await self._process_document(document)
-        return processed
-
-    async def _process_document(self, document: Any) -> int:
+    @staticmethod
+    def _coerce_memory(document: Any) -> MemoryDocument | None:
+        if isinstance(document, MemoryDocument):
+            return document
         try:
-            memory = (
-                document
-                if isinstance(document, MemoryDocument)
-                else MemoryDocument.from_dict(document)
-            )
-        except Exception as error:
-            if self._logger is not None:
-                self._logger.warning("Skipping malformed memory change feed document: %s", error)
-            return 0
-        if not memory.id or not memory.id.strip():
-            return 0
-        if (
+            memory = MemoryDocument.from_dict(document)
+        except Exception:
+            return None
+        return memory if memory.id and memory.id.strip() else None
+
+    @staticmethod
+    def _is_processed(memory: MemoryDocument) -> bool:
+        return bool(
             memory.change_feed_processed
             and memory.guardian_status
             and memory.guardian_status.strip()
             and memory.embedding is not None
             and len(memory.embedding) == EmbeddingDimensions.SIZE
-        ):
+        )
+
+    async def process_async(self, documents: Iterable[Any]) -> int:
+        processed = 0
+        seen: set[tuple[str, str]] = set()
+        for document in documents:
+            memory = self._coerce_memory(document)
+            if memory is None:
+                if self._logger is not None:
+                    self._logger.warning("Skipping malformed memory change feed document")
+                continue
+            key = (memory.id, memory.chronicle_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            processed += await self._process_document(memory)
+        return processed
+
+    async def _process_document(self, memory: MemoryDocument, *, recovery: bool = False) -> int:
+        if self._repository is not None:
+            latest = await self._repository.get_async(memory.id, memory.chronicle_id)
+            if latest is None:
+                return 0
+            memory = latest
+        if self._is_processed(memory):
             return 0
-        try:
-            if memory.embedding is None or len(memory.embedding) != EmbeddingDimensions.SIZE:
-                with AiCallContext.begin(memory.household_id, "embedding"):
-                    memory.embedding = await Curator.generate_embedding_async(
-                        memory.content, self._embedding_client
-                    )
-            await self._guardian.process_async(memory)
-            return 1
-        except (AiQuotaExceededError, InvalidOperationError) as error:
+        if not recovery and memory.change_feed_attempts >= self.MAX_DEFERRED_ATTEMPTS:
             if self._logger is not None:
                 self._logger.warning(
-                    "AI unavailable while processing change feed memory %s; deferring: %s",
+                    "Change feed retries exhausted for memory %s; skipping AI calls",
+                    memory.id,
+                )
+            return 0
+        return await self._attempt_processing(memory, recovery=recovery)
+
+    async def _attempt_processing(self, memory: MemoryDocument, *, recovery: bool) -> int:
+        try:
+            await self._embed_if_needed(memory)
+            await self._guardian.process_async(memory, defer_unavailable=False)
+            return 1
+        except (AiQuotaExceededError, InvalidOperationError) as error:
+            await self._defer_unavailable(memory, error, recovery=recovery)
+            return 0 if recovery else 1
+
+    async def _embed_if_needed(self, memory: MemoryDocument) -> None:
+        if memory.embedding is not None and len(memory.embedding) == EmbeddingDimensions.SIZE:
+            return
+        with AiCallContext.begin(memory.household_id, "embedding"):
+            memory.embedding = await Curator.generate_embedding_async(
+                memory.content, self._embedding_client
+            )
+
+    async def _defer_unavailable(
+        self,
+        memory: MemoryDocument,
+        error: AiQuotaExceededError | InvalidOperationError,
+        *,
+        recovery: bool,
+    ) -> None:
+        if recovery:
+            if self._logger is not None:
+                self._logger.warning(
+                    "Recovery attempt failed for deferred memory %s: %s",
                     memory.id,
                     error,
                 )
-            await self._guardian.defer_for_quota_async(memory)
-            return 1
+            await self._guardian.defer_for_quota_async(
+                memory,
+                change_feed_attempts=memory.change_feed_attempts,
+                emit_event=False,
+            )
+            return
+        if self._logger is not None:
+            self._logger.warning(
+                "AI unavailable while processing change feed memory %s; deferring: %s",
+                memory.id,
+                error,
+            )
+        await self._guardian.defer_for_quota_async(
+            memory,
+            change_feed_attempts=memory.change_feed_attempts + 1,
+            emit_event=memory.guardian_status != "quota-deferred",
+        )
+
+    async def recover_exhausted_async(self, limit: int | None = None) -> int:
+        """Retry a bounded batch of exhausted deferred records without a new feed event."""
+        if self._repository is None:
+            return 0
+        requested = self.MAX_RECOVERY_BATCH if limit is None else limit
+        batch = min(max(requested, 0), self.MAX_RECOVERY_BATCH)
+        if batch <= 0:
+            return 0
+        memories = await self._repository.list_exhausted_deferred_async(
+            self.MAX_DEFERRED_ATTEMPTS, batch
+        )
+        recovered = 0
+        for memory in memories:
+            recovered += await self._process_document(memory, recovery=True)
+        return recovered

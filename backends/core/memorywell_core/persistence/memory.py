@@ -125,6 +125,7 @@ class MemoryDocument:
     created_at: datetime = field(default_factory=utc_now)
     updated_at: datetime | None = None
     change_feed_processed: bool = False
+    change_feed_attempts: int = 0
     guardian_status: str | None = None
     guardian_flag_id: str | None = None
     tags: list[str] = field(default_factory=list)
@@ -166,6 +167,7 @@ class MemoryDocument:
             "createdAt": iso(self.created_at),
             "updatedAt": iso(self.updated_at) if self.updated_at is not None else None,
             "changeFeedProcessed": self.change_feed_processed,
+            "changeFeedAttempts": self.change_feed_attempts,
             "guardianStatus": self.guardian_status,
             "guardianFlagId": self.guardian_flag_id,
             "tags": copy.deepcopy(self.tags),
@@ -207,6 +209,7 @@ class MemoryDocument:
             created_at=_date_time(document.get("createdAt")),
             updated_at=_optional_date_time(document.get("updatedAt")),
             change_feed_processed=_boolean(document.get("changeFeedProcessed")),
+            change_feed_attempts=_integer(document.get("changeFeedAttempts")),
             guardian_status=_optional_string(document.get("guardianStatus")),
             guardian_flag_id=_optional_string(document.get("guardianFlagId")),
             tags=_string_list(document.get("tags")),
@@ -247,6 +250,7 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         created_at=memory.created_at,
         updated_at=memory.updated_at,
         change_feed_processed=memory.change_feed_processed,
+        change_feed_attempts=memory.change_feed_attempts,
         guardian_status=memory.guardian_status,
         guardian_flag_id=memory.guardian_flag_id,
         tags=copy.deepcopy(memory.tags),
@@ -272,6 +276,10 @@ class IMemoryStore(Protocol):
     ) -> MemoryDocument | None: ...
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]: ...
+
+    async def list_exhausted_deferred_async(
+        self, min_attempts: int, limit: int
+    ) -> list[MemoryDocument]: ...
 
     async def update_fields_async(
         self,
@@ -311,6 +319,10 @@ class IMemoryRepository(Protocol):
     ) -> MemoryDocument | None: ...
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]: ...
+
+    async def list_exhausted_deferred_async(
+        self, min_attempts: int, limit: int
+    ) -> list[MemoryDocument]: ...
 
 
 class InMemoryMemoryStore:
@@ -357,6 +369,23 @@ class InMemoryMemoryStore:
                 for memory in self._items.values()
                 if memory.chronicle_id == chronicle_id and not memory.is_deleted
             ]
+
+    async def list_exhausted_deferred_async(
+        self, min_attempts: int, limit: int
+    ) -> list[MemoryDocument]:
+        if limit <= 0:
+            return []
+        await asyncio.sleep(0)
+        async with self._gate:
+            candidates = [
+                clone_memory(memory)
+                for memory in self._items.values()
+                if not memory.is_deleted
+                and memory.guardian_status == "quota-deferred"
+                and memory.change_feed_attempts >= min_attempts
+            ]
+        candidates.sort(key=lambda memory: (memory.updated_at or memory.created_at, memory.id))
+        return candidates[:limit]
 
 
 class InMemoryMemoryMirror:
@@ -428,6 +457,16 @@ class MemoryRepository:
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]:
         return await self._store.list_async(chronicle_id)
+
+    async def list_exhausted_deferred_async(
+        self, min_attempts: int, limit: int
+    ) -> list[MemoryDocument]:
+        if limit <= 0:
+            return []
+        lister = getattr(self._store, "list_exhausted_deferred_async", None)
+        if lister is None:
+            return []
+        return await lister(min_attempts, limit)
 
 
 class CosmosMemoryStore:
@@ -578,6 +617,26 @@ class CosmosMemoryStore:
             chronicle_id,
         )
         return [MemoryDocument.from_dict(item) for item in items]
+
+    async def list_exhausted_deferred_async(
+        self, min_attempts: int, limit: int
+    ) -> list[MemoryDocument]:
+        if limit <= 0:
+            return []
+        container = await self._get_container()
+        query = (
+            "SELECT TOP @limit * FROM c WHERE c.guardianStatus = @status "
+            "AND c.changeFeedAttempts >= @attempts "
+            "AND (NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false) "
+            "ORDER BY c.updatedAt ASC"
+        )
+        parameters = [
+            {"name": "@limit", "value": limit},
+            {"name": "@status", "value": "quota-deferred"},
+            {"name": "@attempts", "value": min_attempts},
+        ]
+        items = await asyncio.to_thread(self._query, container, query, parameters, None)
+        return [MemoryDocument.from_dict(item) for item in items[:limit]]
 
     async def search_async(
         self,

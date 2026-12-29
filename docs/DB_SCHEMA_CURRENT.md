@@ -43,8 +43,13 @@ sync, adds extracted metadata (`topic`, `milestone`, `date`), contributor
 `audioMedia`, `hasAudio`), `aliasChangeRequested`/`requestedAlias`, a
 1536-dimensional `embedding` (float array matching the Cosmos vector policy),
 timestamps, and Guardian processing state (`changeFeedProcessed`,
-`guardianStatus`, `guardianFlagId`). Worker processing round-trips these
-fields rather than replacing upload-linked media metadata.
+`changeFeedAttempts`, `guardianStatus`, `guardianFlagId`). Worker processing
+round-trips these fields via conditional/field-level updates rather than
+replacing concurrent upload-linked media metadata, tags or privacy edits.
+Change-feed deferrals use a bounded attempt counter so unavailable AI does not
+create a self-triggering write loop; ordinary deliveries skip AI calls for
+exhausted records, the daily timer retries a bounded recovery batch, and
+successful recovery resets the counter.
 Guardian review flags (`flags`) and alias history entries are written with
 deterministic IDs so retries upsert rather than duplicate them. Digests are
 stored in the `digests` container keyed by chronicle and UTC day.

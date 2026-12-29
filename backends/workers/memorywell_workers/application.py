@@ -53,7 +53,9 @@ def create_worker_application(
         core=services,
         ledger=ledger,
         cosmos_changefeed=CosmosChangeFeedFunction(services.change_feed, logger),
-        timer_cadence=TimerCadenceFunction(services.cadence_events, logger),
+        timer_cadence=TimerCadenceFunction(
+            services.cadence_events, logger, change_feed=services.change_feed
+        ),
         queue_cadence=QueueCadenceFunction(services.cadence_prompts, ledger, logger),
         queue_transcription=QueueTranscriptionFunction(services.transcription, ledger, logger),
         queue_memory_writer=QueueMemoryWriterFunction(services.writer_handler, ledger, logger),

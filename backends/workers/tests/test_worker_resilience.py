@@ -207,3 +207,43 @@ async def test_worker_out_of_order_alias_delivery_preserves_single_history() -> 
     contributor = await documents.get_async("contributors", "contrib-1", "h1")
     assert contributor is not None
     assert contributor["displayAlias"]["c1"] == "Nana"
+
+
+async def test_timer_recovers_exhausted_deferred_memory_without_feed_delivery() -> None:
+    from memorywell_core.events import CadenceEventService
+
+    repository = MemoryRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+
+    class FakeChat:
+        async def complete_async(self, messages, json_object):
+            return '{"safety":0,"sensitivity":0,"quality":1,"duplicate":0,"reasons":[]}'
+
+    class FakeEmbedding:
+        async def generate_embedding_async(self, text):
+            return [0.1] * EmbeddingDimensions.SIZE
+
+    guardian = GuardianProcessingService(repository, documents, FakeChat(), events)
+    processor = MemoryChangeFeedProcessor(FakeEmbedding(), guardian)
+    item = MemoryDocument(
+        id="recover-timer",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="u1",
+        text="garden memory",
+        body="garden memory",
+        guardian_status="quota-deferred",
+        change_feed_attempts=processor.MAX_DEFERRED_ATTEMPTS,
+    )
+    await repository.save_async(item)
+    timer = TimerCadenceFunction(CadenceEventService(documents, events), change_feed=processor)
+    assert await timer.run_async() == []
+    stored = await repository.get_async("recover-timer", "c1")
+    assert stored is not None
+    assert stored.guardian_status == "clean"
+    assert stored.change_feed_attempts == 0
+    assert stored.change_feed_processed is True
+    assert stored.embedding is not None

@@ -141,9 +141,15 @@ class QueueAliasUpdatedFunction(_PayloadQueueFunction):
 class TimerCadenceFunction:
     FILE_NAME = "timer_cadence"
 
-    def __init__(self, cadence_events: Any, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self,
+        cadence_events: Any,
+        logger: logging.Logger | None = None,
+        change_feed: Any | None = None,
+    ) -> None:
         self._cadence_events = cadence_events
         self._logger = logger
+        self._change_feed = change_feed
 
     async def run_async(self, is_past_due: bool = False, now: Any = None) -> list[Any]:
         emitted = await self._cadence_events.emit_due_async(now)
@@ -153,6 +159,10 @@ class TimerCadenceFunction:
                 is_past_due,
                 len(emitted),
             )
+        if self._change_feed is not None:
+            recovered = await self._change_feed.recover_exhausted_async()
+            if self._logger is not None:
+                self._logger.info("deferred memory recovery recovered=%d", recovered)
         return emitted
 
 

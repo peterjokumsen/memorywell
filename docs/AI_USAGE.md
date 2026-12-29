@@ -59,6 +59,14 @@ Behavior when exceeded:
   `GuardianStatus=quota-deferred`, `ChangeFeedProcessed=false` and a
   deterministic `memory.flagged` event (reason `ai-quota-deferred`) is emitted
   so required safety review/queue work is visible rather than silently skipped.
+  Change-feed deferrals persist a bounded `ChangeFeedAttempts` counter and
+  stop self-triggering writes at the attempt cap. Ordinary change-feed
+  deliveries check eligibility before any embedding/Guardian AI call, so
+  exhausted records do no AI work on unrelated updates. The daily
+  `timer_cadence` run retries a bounded batch (at most 5) of exhausted
+  deferred records once each without requiring another change-feed delivery;
+  successful recovery resets the counter, and failed recovery attempts keep
+  the exhausted state without emitting duplicate flagged events.
 - **Cadence prompts** continue to persist an idempotent prompt record with
   `question=null` when quota is exceeded, so cadence scheduling is not lost.
 
