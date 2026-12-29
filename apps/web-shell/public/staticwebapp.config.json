@@ -46,6 +46,7 @@
       "/api/*",
       "/.auth/*",
       "/federation.manifest*.json",
+      "/robots.txt",
       "/*.{css,js,json,ico,png,svg,woff2,woff}"
     ]
   }

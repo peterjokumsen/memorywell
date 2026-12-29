@@ -55,6 +55,9 @@ describe('LandingPageComponent', () => {
     expect(element.querySelector('.hero-art')?.getAttribute('aria-label')).toContain(
       'family scrapbook',
     );
+    const svg = element.querySelector('.scrapbook-art');
+    expect(svg?.getAttribute('width')).toBe('440');
+    expect(svg?.getAttribute('height')).toBe('340');
   });
 
   for (const role of ['Owner', 'Full Contributor'] as const) {
@@ -81,5 +84,31 @@ describe('LandingPageComponent', () => {
       'View chronicle status',
     );
     expect(element.querySelector('a[href="/dashboard"]')).toBeNull();
+  });
+});
+
+describe('LandingPageComponent layout reservation', () => {
+  it('reserves hero action and note space while the session is loading', async () => {
+    await TestBed.configureTestingModule({
+      imports: [LandingPageComponent],
+      providers: [provideRouter([])],
+    }).compileComponents();
+    const auth = TestBed.inject(AuthService);
+    const fixture = TestBed.createComponent(LandingPageComponent);
+    fixture.detectChanges();
+    let element = fixture.nativeElement as HTMLElement;
+
+    expect(element.querySelectorAll('.hero-action-placeholder')).toHaveLength(2);
+    expect(element.querySelector('.hero-note-sizer')?.getAttribute('aria-hidden')).toBe('true');
+    expect(element.querySelector('a[href^="/.auth/login"]')).toBeNull();
+
+    await auth.loadSession(sessionFetch(null));
+    fixture.detectChanges();
+    element = fixture.nativeElement as HTMLElement;
+
+    expect(element.querySelectorAll('.hero-action-placeholder')).toHaveLength(0);
+    expect(element.querySelector('a[href^="/.auth/login"]')?.textContent).toContain(
+      'Sign in with Microsoft',
+    );
   });
 });

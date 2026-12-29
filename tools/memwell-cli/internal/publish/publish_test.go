@@ -3,6 +3,7 @@ package publish
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -27,7 +28,9 @@ func newPublishOptions(t *testing.T, h func(az.Command) az.Result) (Options, *by
 	t.Helper()
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
-	cfg := config.FromEnv(t.TempDir(), map[string]string{
+	root := t.TempDir()
+	seedWebShellDist(t, root)
+	cfg := config.FromEnv(root, map[string]string{
 		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
 	})
 	return Options{
@@ -48,6 +51,15 @@ func writeFile(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func seedWebShellDist(t *testing.T, root string) string {
+	t.Helper()
+	shellDist := filepath.Join(root, "dist", "apps", "web-shell", "browser")
+	writeFile(t, filepath.Join(shellDist, "index.html"), "<!doctype html><html><head><title>MemoryWell</title></head><body></body></html>")
+	writeFile(t, filepath.Join(shellDist, "robots.txt"), "User-agent: *\nAllow: /$\nDisallow: /\n")
+	writeFile(t, filepath.Join(shellDist, "staticwebapp.config.json"), `{"globalHeaders":{"Cache-Control":"no-cache, must-revalidate"}}`)
+	return shellDist
 }
 
 func TestBrunoSetVar(t *testing.T) {
@@ -488,6 +500,269 @@ func TestPublishWebWithStorage(t *testing.T) {
 	}
 	if !linked {
 		t.Fatal("BFF backend was not linked")
+	}
+}
+
+func TestPrepareWebDeploymentDevNoIndexIsolation(t *testing.T) {
+	opts, _ := newPublishOptions(t, nil)
+	source := seedWebShellDist(t, t.TempDir())
+	writeFile(t, filepath.Join(source, "assets", "app.js"), "console.log('ok')")
+
+	deployDir, cleanup, err := prepareWebDeployment(opts, source)
+	if err != nil {
+		t.Fatalf("prepareWebDeployment: %v", err)
+	}
+	if deployDir == source {
+		t.Fatal("dev deployment mutated the source build directory")
+	}
+	stagedRobots, err := os.ReadFile(filepath.Join(deployDir, "robots.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stagedRobots) != devRobotsPolicy {
+		t.Fatalf("staged dev robots policy = %q", stagedRobots)
+	}
+	stagedIndex, err := os.ReadFile(filepath.Join(deployDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stagedIndex), devNoIndexMeta) {
+		t.Fatalf("staged dev index missing noindex meta: %s", stagedIndex)
+	}
+	stagedConfig, err := os.ReadFile(filepath.Join(deployDir, "staticwebapp.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(stagedConfig, &config); err != nil {
+		t.Fatal(err)
+	}
+	headers, _ := config["globalHeaders"].(map[string]any)
+	if headers["X-Robots-Tag"] != "noindex, nofollow" || headers["Cache-Control"] != "no-cache, must-revalidate" {
+		t.Fatalf("staged dev headers = %#v", headers)
+	}
+	if _, err := os.Stat(filepath.Join(deployDir, "assets", "app.js")); err != nil {
+		t.Fatalf("staged asset missing: %v", err)
+	}
+
+	sourceRobots, err := os.ReadFile(filepath.Join(source, "robots.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sourceRobots) == devRobotsPolicy {
+		t.Fatal("source build robots policy was mutated by dev staging")
+	}
+	sourceIndex, err := os.ReadFile(filepath.Join(source, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sourceIndex), "noindex") {
+		t.Fatal("source build index was mutated by dev staging")
+	}
+	sourceConfig, err := os.ReadFile(filepath.Join(source, "staticwebapp.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sourceConfig), "X-Robots-Tag") {
+		t.Fatal("source build config was mutated by dev staging")
+	}
+
+	cleanup()
+	if _, err := os.Stat(deployDir); !os.IsNotExist(err) {
+		t.Fatalf("staging directory not cleaned up: %v", err)
+	}
+}
+
+func TestPrepareWebDeploymentNonDevPreservesProductionPolicy(t *testing.T) {
+	opts, _ := newPublishOptions(t, nil)
+	opts.Config.Environment = "staging"
+	source := seedWebShellDist(t, t.TempDir())
+	deployDir, cleanup, err := prepareWebDeployment(opts, source)
+	if err != nil {
+		t.Fatalf("prepareWebDeployment: %v", err)
+	}
+	defer cleanup()
+	robots, err := os.ReadFile(filepath.Join(deployDir, "robots.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(robots) != "User-agent: *\nAllow: /$\nDisallow: /\n" {
+		t.Fatalf("non-dev robots policy changed: %q", robots)
+	}
+	index, err := os.ReadFile(filepath.Join(deployDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(index), "noindex") {
+		t.Fatalf("non-dev index received dev noindex meta: %s", index)
+	}
+	config, err := os.ReadFile(filepath.Join(deployDir, "staticwebapp.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(config), "X-Robots-Tag") {
+		t.Fatalf("non-dev config received dev noindex header: %s", config)
+	}
+}
+
+func TestPrepareWebDeploymentDryRunAndErrors(t *testing.T) {
+	opts, _ := newPublishOptions(t, nil)
+	source := seedWebShellDist(t, t.TempDir())
+	opts.Log.SetDryRun(true)
+	deployDir, cleanup, err := prepareWebDeployment(opts, source)
+	if err != nil || deployDir != source {
+		t.Fatalf("dry-run deployDir=%q err=%v", deployDir, err)
+	}
+	cleanup()
+	opts.Log.SetDryRun(false)
+
+	if _, _, err := prepareWebDeployment(opts, filepath.Join(t.TempDir(), "missing")); err == nil || !strings.Contains(err.Error(), "stage web shell output") {
+		t.Fatalf("missing source err = %v", err)
+	}
+	notDir := filepath.Join(t.TempDir(), "file")
+	writeFile(t, notDir, "x")
+	if _, _, err := prepareWebDeployment(opts, notDir); err == nil || !strings.Contains(err.Error(), "not a directory") {
+		t.Fatalf("non-directory source err = %v", err)
+	}
+
+	badIndexRoot := t.TempDir()
+	writeFile(t, filepath.Join(badIndexRoot, "index.html"), "<html><body>no head</body></html>")
+	writeFile(t, filepath.Join(badIndexRoot, "robots.txt"), "prod")
+	writeFile(t, filepath.Join(badIndexRoot, "staticwebapp.config.json"), "{}")
+	if _, _, err := prepareWebDeployment(opts, badIndexRoot); err == nil || !strings.Contains(err.Error(), "missing </head>") {
+		t.Fatalf("invalid index err = %v", err)
+	}
+
+	badConfigRoot := t.TempDir()
+	writeFile(t, filepath.Join(badConfigRoot, "index.html"), "<html><head></head></html>")
+	writeFile(t, filepath.Join(badConfigRoot, "robots.txt"), "prod")
+	writeFile(t, filepath.Join(badConfigRoot, "staticwebapp.config.json"), "{not-json")
+	if _, _, err := prepareWebDeployment(opts, badConfigRoot); err == nil || !strings.Contains(err.Error(), "parse web shell staticwebapp.config.json") {
+		t.Fatalf("invalid config err = %v", err)
+	}
+
+	robotsDirRoot := t.TempDir()
+	writeFile(t, filepath.Join(robotsDirRoot, "index.html"), "<html><head></head></html>")
+	if err := os.MkdirAll(filepath.Join(robotsDirRoot, "robots.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := prepareWebDeployment(opts, robotsDirRoot); err == nil || !strings.Contains(err.Error(), "write dev robots policy") {
+		t.Fatalf("robots write failure err = %v", err)
+	}
+
+	configDirRoot := t.TempDir()
+	writeFile(t, filepath.Join(configDirRoot, "index.html"), "<html><head></head></html>")
+	writeFile(t, filepath.Join(configDirRoot, "robots.txt"), "prod")
+	if err := os.MkdirAll(filepath.Join(configDirRoot, "staticwebapp.config.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := prepareWebDeployment(opts, configDirRoot); err == nil || !strings.Contains(err.Error(), "read web shell staticwebapp.config.json") {
+		t.Fatalf("config read failure err = %v", err)
+	}
+
+	noConfigRoot := t.TempDir()
+	writeFile(t, filepath.Join(noConfigRoot, "index.html"), "<html><head></head></html>")
+	writeFile(t, filepath.Join(noConfigRoot, "robots.txt"), "prod")
+	noConfigDir, cleanupNoConfig, err := prepareWebDeployment(opts, noConfigRoot)
+	if err != nil {
+		t.Fatalf("missing config should be created: %v", err)
+	}
+	createdConfig, err := os.ReadFile(filepath.Join(noConfigDir, "staticwebapp.config.json"))
+	if err != nil {
+		cleanupNoConfig()
+		t.Fatal(err)
+	}
+	cleanupNoConfig()
+	if !strings.Contains(string(createdConfig), `"X-Robots-Tag": "noindex, nofollow"`) {
+		t.Fatalf("created config = %s", createdConfig)
+	}
+
+	readOnlyIndex := filepath.Join(t.TempDir(), "index.html")
+	writeFile(t, readOnlyIndex, "<html><head></head></html>")
+	if err := os.Chmod(readOnlyIndex, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := injectNoIndexMeta(readOnlyIndex); err == nil || !strings.Contains(err.Error(), "write dev noindex meta tag") {
+		t.Fatalf("index write failure err = %v", err)
+	}
+
+	readOnlyConfig := filepath.Join(t.TempDir(), "staticwebapp.config.json")
+	writeFile(t, readOnlyConfig, `{"globalHeaders":{}}`)
+	if err := os.Chmod(readOnlyConfig, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := addNoIndexHeader(readOnlyConfig); err == nil || !strings.Contains(err.Error(), "write dev noindex header") {
+		t.Fatalf("config write failure err = %v", err)
+	}
+}
+
+func TestPublishWebShellDevDeployUsesIsolatedNoIndexCopy(t *testing.T) {
+	var deployedDir string
+	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "staticwebapp secrets") {
+			return az.Result{Stdout: "token-123\n"}
+		}
+		if cmd.Name == "npx" && strings.Contains(joined, "static-web-apps-cli") {
+			deployedDir = cmd.Args[3]
+		}
+		return az.Result{}
+	})
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	source := filepath.Join(opts.Config.Root, "dist", "apps", "web-shell", "browser")
+	if code := PublishWeb(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if deployedDir == "" || deployedDir == source {
+		t.Fatalf("deployedDir = %q, source = %q", deployedDir, source)
+	}
+	if _, err := os.Stat(deployedDir); !os.IsNotExist(err) {
+		t.Fatalf("staged deployment directory was not cleaned up: %v", err)
+	}
+	sourceRobots, err := os.ReadFile(filepath.Join(source, "robots.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sourceRobots) == devRobotsPolicy {
+		t.Fatal("dev deploy mutated source build robots policy")
+	}
+	sourceConfig, err := os.ReadFile(filepath.Join(source, "staticwebapp.config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sourceConfig), "X-Robots-Tag") {
+		t.Fatal("dev deploy mutated source build config")
+	}
+}
+
+func TestPublishWebShellDevStagedContent(t *testing.T) {
+	var stagedRobots, stagedIndex, stagedConfig string
+	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
+		joined := strings.Join(cmd.Args, " ")
+		if strings.Contains(joined, "staticwebapp secrets") {
+			return az.Result{Stdout: "token-123\n"}
+		}
+		if cmd.Name == "npx" && strings.Contains(joined, "static-web-apps-cli") {
+			dir := cmd.Args[3]
+			robots, _ := os.ReadFile(filepath.Join(dir, "robots.txt"))
+			index, _ := os.ReadFile(filepath.Join(dir, "index.html"))
+			config, _ := os.ReadFile(filepath.Join(dir, "staticwebapp.config.json"))
+			stagedRobots, stagedIndex, stagedConfig = string(robots), string(index), string(config)
+		}
+		return az.Result{}
+	})
+	t.Setenv("PUBLISH_APPS", "web-shell")
+	if code := PublishWeb(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if stagedRobots != devRobotsPolicy {
+		t.Fatalf("staged robots = %q", stagedRobots)
+	}
+	if !strings.Contains(stagedIndex, devNoIndexMeta) {
+		t.Fatalf("staged index missing meta: %s", stagedIndex)
+	}
+	if !strings.Contains(stagedConfig, `"X-Robots-Tag": "noindex, nofollow"`) {
+		t.Fatalf("staged config missing header: %s", stagedConfig)
 	}
 }
 

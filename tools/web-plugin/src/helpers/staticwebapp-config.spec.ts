@@ -53,8 +53,21 @@ describe('web-shell startup and caching configuration', () => {
         '/api/*',
         '/.auth/*',
         '/federation.manifest*.json',
+        '/robots.txt',
         '/*.{css,js,json,ico,png,svg,woff2,woff}',
       ]),
     );
+  });
+
+  it('provides a valid public-landing-only robots policy and landing metadata', () => {
+    const robots = readWorkspaceFile('apps/web-shell/public/robots.txt');
+    const index = readWorkspaceFile('apps/web-shell/src/index.html');
+
+    expect(robots).toMatch(/^User-agent: \*$/m);
+    expect(robots).toMatch(/^Allow: \/\$$/m);
+    expect(robots).toMatch(/^Disallow: \/$/m);
+    expect(index).toMatch(/<meta\s+name="description"/);
+    expect(index).toContain('content="MemoryWell is a private family keepsake');
+    expect(index).not.toMatch(/fonts\.(googleapis|gstatic)\.com/);
   });
 });

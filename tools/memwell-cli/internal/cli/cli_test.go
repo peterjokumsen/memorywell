@@ -582,6 +582,19 @@ func TestAdapters(t *testing.T) {
 		return az.Result{}
 	}}
 	t.Setenv("PUBLISH_APPS", "web-shell")
+	shellDist := filepath.Join(rc.Config.Root, "dist", "apps", "web-shell", "browser")
+	if err := os.MkdirAll(shellDist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shellDist, "index.html"), []byte("<html><head></head><body></body></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shellDist, "robots.txt"), []byte("User-agent: *\nAllow: /$\nDisallow: /\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shellDist, "staticwebapp.config.json"), []byte(`{"globalHeaders":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	pub := publishAdapter{opts: publish.Options{Config: rc.Config, Log: rc.Logger, Az: rc.Az}}
 	if code := pub.Web(context.Background()); code != 0 {
 		t.Fatalf("web code = %d", code)
