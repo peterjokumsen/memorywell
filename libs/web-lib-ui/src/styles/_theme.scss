@@ -1,3 +1,5 @@
+/* Roboto Variable is self-hosted via Fontsource (SIL OFL 1.1; see public/roboto-OFL-1.1.txt). */
+@use '@fontsource-variable/roboto/wght.css';
 @use '@angular/material' as mat;
 
 :root {
@@ -33,7 +35,7 @@
 
   /* Typography */
   --mw-font-display: Georgia, 'Iowan Old Style', 'Palatino Linotype', 'Times New Roman', serif;
-  --mw-font-body: Roboto, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --mw-font-body: 'Roboto Variable', Roboto, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mw-font-size-xs: 0.75rem;
   --mw-font-size-sm: 0.875rem;
   --mw-font-size-md: 1rem;
@@ -167,7 +169,24 @@ html {
         primary: mat.$green-palette,
         tertiary: mat.$orange-palette,
       ),
-      typography: Roboto,
+      typography: (
+        plain-family: (
+          'Roboto Variable',
+          Roboto,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif,
+        ),
+        brand-family: (
+          'Roboto Variable',
+          Roboto,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif,
+        ),
+      ),
       density: 0,
     )
   );
