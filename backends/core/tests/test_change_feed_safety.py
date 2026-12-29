@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from memorywell_core.agents import EmbeddingDimensions
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import RecordingEventPublisher
@@ -62,7 +64,7 @@ def harness():
 
 
 async def test_repeated_change_feed_deliveries_are_bounded_and_suppress_duplicate_events() -> None:
-    repository, events, _embedding, _chat, processor = harness()
+    repository, events, embedding, _chat, processor = harness()
     memory = memory_document()
     await repository.save_async(memory)
 
@@ -85,16 +87,18 @@ async def test_repeated_change_feed_deliveries_are_bounded_and_suppress_duplicat
     attempts_at_cap = exhausted.change_feed_attempts
     updated_at_at_cap = exhausted.updated_at
 
+    calls_at_cap = embedding.calls
     fourth = await processor.process_async([exhausted])
     assert fourth == 0
     final = await repository.get_async("feed-safe", "c1")
     assert final is not None
     assert final.change_feed_attempts == attempts_at_cap
     assert final.updated_at == updated_at_at_cap
+    assert embedding.calls == calls_at_cap
     assert len([e for e in events.events if e.event_type == "memory.flagged"]) == 1
 
 
-async def test_change_feed_recovers_when_service_returns_and_resets_attempts() -> None:
+async def test_change_feed_recovers_exhausted_memory_without_new_delivery() -> None:
     repository, events, embedding, chat, processor = harness()
     memory = memory_document()
     await repository.save_async(memory)
@@ -106,10 +110,13 @@ async def test_change_feed_recovers_when_service_returns_and_resets_attempts() -
     assert exhausted is not None
     assert exhausted.change_feed_attempts == processor.MAX_DEFERRED_ATTEMPTS
     assert exhausted.guardian_status == "quota-deferred"
+    calls_at_cap = embedding.calls
+    assert await processor.process_async([exhausted]) == 0
+    assert embedding.calls == calls_at_cap
 
     embedding.available = True
     chat.available = True
-    recovered = await processor.process_async([exhausted])
+    recovered = await processor.recover_exhausted_async()
     assert recovered == 1
     stored = await repository.get_async("feed-safe", "c1")
     assert stored is not None
@@ -181,3 +188,60 @@ async def test_change_feed_guardian_quota_failure_persists_embedding_and_stays_b
     assert final is not None
     assert final.change_feed_attempts == 2
     assert len([e for e in events.events if e.event_type == "memory.flagged"]) == 1
+
+
+async def test_recovery_batch_is_bounded_and_rotates_without_flagged_duplicates() -> None:
+    repository, events, embedding, chat, processor = harness()
+    for index in range(processor.MAX_RECOVERY_BATCH + 2):
+        memory = memory_document()
+        memory.id = f"exhausted-{index:02d}"
+        memory.guardian_status = "quota-deferred"
+        memory.change_feed_attempts = processor.MAX_DEFERRED_ATTEMPTS
+        memory.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+        memory.updated_at = memory.created_at
+        await repository.save_async(memory)
+    recovered = await processor.recover_exhausted_async(limit=100)
+    assert recovered == 0
+    assert embedding.calls == processor.MAX_RECOVERY_BATCH
+    assert chat.calls == 0
+    assert not [e for e in events.events if e.event_type == "memory.flagged"]
+    stored = [await repository.get_async(f"exhausted-{i:02d}", "c1") for i in range(7)]
+    assert all(item is not None for item in stored)
+    assert all(item.change_feed_attempts == processor.MAX_DEFERRED_ATTEMPTS for item in stored)
+    updated = [
+        item
+        for item in stored
+        if item is not None and item.updated_at is not None and item.updated_at > item.created_at
+    ]
+    await processor.recover_exhausted_async()
+    stored_after = [await repository.get_async(f"exhausted-{i:02d}", "c1") for i in range(7)]
+    rotated = [
+        item
+        for item in stored_after
+        if item is not None and item.updated_at is not None and item.updated_at > item.created_at
+    ]
+    assert len(updated) == processor.MAX_RECOVERY_BATCH
+    assert len(rotated) == 7
+
+
+async def test_failed_recovery_keeps_exhausted_state_and_persists_embedding() -> None:
+    repository, events, embedding, chat, processor = harness()
+    memory = memory_document()
+    memory.guardian_status = "quota-deferred"
+    memory.change_feed_attempts = processor.MAX_DEFERRED_ATTEMPTS
+    await repository.save_async(memory)
+    embedding.available = True
+    assert await processor.recover_exhausted_async() == 0
+    stored = await repository.get_async("feed-safe", "c1")
+    assert stored is not None
+    assert stored.guardian_status == "quota-deferred"
+    assert stored.change_feed_attempts == processor.MAX_DEFERRED_ATTEMPTS
+    assert stored.embedding is not None
+    assert len(stored.embedding) == EmbeddingDimensions.SIZE
+    assert not [e for e in events.events if e.event_type == "memory.flagged"]
+    chat.available = True
+    assert await processor.recover_exhausted_async() == 1
+    recovered = await repository.get_async("feed-safe", "c1")
+    assert recovered is not None
+    assert recovered.guardian_status == "clean"
+    assert recovered.change_feed_attempts == 0

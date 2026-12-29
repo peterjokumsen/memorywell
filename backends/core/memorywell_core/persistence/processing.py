@@ -599,6 +599,7 @@ class DigestService:
 
 class MemoryChangeFeedProcessor:
     MAX_DEFERRED_ATTEMPTS = 3
+    MAX_RECOVERY_BATCH = 5
 
     def __init__(
         self,
@@ -622,6 +623,16 @@ class MemoryChangeFeedProcessor:
             return None
         return memory if memory.id and memory.id.strip() else None
 
+    @staticmethod
+    def _is_processed(memory: MemoryDocument) -> bool:
+        return bool(
+            memory.change_feed_processed
+            and memory.guardian_status
+            and memory.guardian_status.strip()
+            and memory.embedding is not None
+            and len(memory.embedding) == EmbeddingDimensions.SIZE
+        )
+
     async def process_async(self, documents: Iterable[Any]) -> int:
         processed = 0
         seen: set[tuple[str, str]] = set()
@@ -638,46 +649,84 @@ class MemoryChangeFeedProcessor:
             processed += await self._process_document(memory)
         return processed
 
-    async def _process_document(self, memory: MemoryDocument) -> int:
+    async def _process_document(self, memory: MemoryDocument, *, recovery: bool = False) -> int:
         if self._repository is not None:
             latest = await self._repository.get_async(memory.id, memory.chronicle_id)
             if latest is None:
                 return 0
             memory = latest
-        if (
-            memory.change_feed_processed
-            and memory.guardian_status
-            and memory.guardian_status.strip()
-            and memory.embedding is not None
-            and len(memory.embedding) == EmbeddingDimensions.SIZE
-        ):
+        if self._is_processed(memory):
             return 0
+        if not recovery and memory.change_feed_attempts >= self.MAX_DEFERRED_ATTEMPTS:
+            if self._logger is not None:
+                self._logger.warning(
+                    "Change feed retries exhausted for memory %s; skipping AI calls",
+                    memory.id,
+                )
+            return 0
+        return await self._attempt_processing(memory, recovery=recovery)
+
+    async def _attempt_processing(self, memory: MemoryDocument, *, recovery: bool) -> int:
         try:
-            if memory.embedding is None or len(memory.embedding) != EmbeddingDimensions.SIZE:
-                with AiCallContext.begin(memory.household_id, "embedding"):
-                    memory.embedding = await Curator.generate_embedding_async(
-                        memory.content, self._embedding_client
-                    )
+            await self._embed_if_needed(memory)
             await self._guardian.process_async(memory, defer_unavailable=False)
             return 1
         except (AiQuotaExceededError, InvalidOperationError) as error:
-            if memory.change_feed_attempts >= self.MAX_DEFERRED_ATTEMPTS:
-                if self._logger is not None:
-                    self._logger.warning(
-                        "Change feed retries exhausted for memory %s; leaving deferred: %s",
-                        memory.id,
-                        error,
-                    )
-                return 0
+            await self._defer_unavailable(memory, error, recovery=recovery)
+            return 0 if recovery else 1
+
+    async def _embed_if_needed(self, memory: MemoryDocument) -> None:
+        if memory.embedding is not None and len(memory.embedding) == EmbeddingDimensions.SIZE:
+            return
+        with AiCallContext.begin(memory.household_id, "embedding"):
+            memory.embedding = await Curator.generate_embedding_async(
+                memory.content, self._embedding_client
+            )
+
+    async def _defer_unavailable(
+        self,
+        memory: MemoryDocument,
+        error: AiQuotaExceededError | InvalidOperationError,
+        *,
+        recovery: bool,
+    ) -> None:
+        if recovery:
             if self._logger is not None:
                 self._logger.warning(
-                    "AI unavailable while processing change feed memory %s; deferring: %s",
+                    "Recovery attempt failed for deferred memory %s: %s",
                     memory.id,
                     error,
                 )
             await self._guardian.defer_for_quota_async(
                 memory,
-                change_feed_attempts=memory.change_feed_attempts + 1,
-                emit_event=memory.guardian_status != "quota-deferred",
+                change_feed_attempts=memory.change_feed_attempts,
+                emit_event=False,
             )
-            return 1
+            return
+        if self._logger is not None:
+            self._logger.warning(
+                "AI unavailable while processing change feed memory %s; deferring: %s",
+                memory.id,
+                error,
+            )
+        await self._guardian.defer_for_quota_async(
+            memory,
+            change_feed_attempts=memory.change_feed_attempts + 1,
+            emit_event=memory.guardian_status != "quota-deferred",
+        )
+
+    async def recover_exhausted_async(self, limit: int | None = None) -> int:
+        """Retry a bounded batch of exhausted deferred records without a new feed event."""
+        if self._repository is None:
+            return 0
+        requested = self.MAX_RECOVERY_BATCH if limit is None else limit
+        batch = min(max(requested, 0), self.MAX_RECOVERY_BATCH)
+        if batch <= 0:
+            return 0
+        memories = await self._repository.list_exhausted_deferred_async(
+            self.MAX_DEFERRED_ATTEMPTS, batch
+        )
+        recovered = 0
+        for memory in memories:
+            recovered += await self._process_document(memory, recovery=True)
+        return recovered

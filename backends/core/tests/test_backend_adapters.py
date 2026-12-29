@@ -388,6 +388,29 @@ def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None
     assert CosmosConfiguration.create_client({}) is None
 
 
+async def test_cosmos_memory_store_lists_bounded_exhausted_deferred(monkeypatch) -> None:
+    store, client = _configured_store(monkeypatch, CosmosMemoryStore)
+    assert await store.list_exhausted_deferred_async(3, 0) == []
+    await store.upsert_async(
+        MemoryDocument(
+            id="deferred-1",
+            chronicle_id="c1",
+            contributor_id="u1",
+            household_id="h1",
+            text="hello",
+            body="hello",
+            guardian_status="quota-deferred",
+            change_feed_attempts=3,
+        )
+    )
+    container = client.containers["memories"]
+    items = await store.list_exhausted_deferred_async(3, 1)
+    assert [item.id for item in items] == ["deferred-1"]
+    assert container.calls[-1][0] == "query"
+    assert "guardianStatus" in container.calls[-1][1]
+    assert "changeFeedAttempts" in container.calls[-1][1]
+
+
 async def test_postgres_mirror_configured_and_retries_schema(monkeypatch) -> None:
     assert not PostgresMemoryMirror({}).is_configured
     mirror = PostgresMemoryMirror(
