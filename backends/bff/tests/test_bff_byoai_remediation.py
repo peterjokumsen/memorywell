@@ -19,6 +19,7 @@ from memorywell_bff.store import InMemoryBffCosmosStore
 from memorywell_core.auth import AccessTokenVerifier, EntraAuthSettings, JwksKeyProvider
 from memorywell_core.media import InMemoryMediaBlobStore
 from memorywell_core.persistence import MemoryDocument, Uuid5
+from memorywell_core.security import AuthenticatedPrincipal
 
 ISSUER = "https://memorywell.ciamlogin.com/tenant-123/v2.0"
 AUDIENCE = "api-client-123"
@@ -628,3 +629,384 @@ async def test_manual_upload_denied_without_writing_blob() -> None:
     )
     assert denied.status_code == 403
     assert blobs._blobs == {}
+
+
+async def test_adapter_create_and_discard_coverage() -> None:
+    import pytest
+
+    from memorywell_bff.adapters import BffMemoryStore
+    from memorywell_bff.authorization import BffAuthorizationService
+    from memorywell_bff.upload import BffUploadService
+    from memorywell_core.errors import InvalidOperationError
+    from memorywell_core.media import MediaStorageService
+
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    adapter = BffMemoryStore(store)
+    memory = MemoryDocument(
+        id="m-adapter",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="contrib-1",
+        text="Original",
+        body="Original",
+    )
+    await adapter.create_async(memory)
+    duplicate = await adapter.create_async(
+        MemoryDocument(
+            id="m-adapter",
+            household_id="h1",
+            chronicle_id="c1",
+            contributor_id="contrib-1",
+            text="Changed",
+            body="Changed",
+        )
+    )
+    assert duplicate.text == "Original"
+
+    class NoExistingStore(InMemoryBffCosmosStore):
+        async def create_if_absent_async(self, entity, document):
+            del entity, document
+            return False
+
+    with pytest.raises(InvalidOperationError):
+        await BffMemoryStore(NoExistingStore()).create_async(memory)
+
+    stored = await MediaStorageService(InMemoryMediaBlobStore()).store_media_async(
+        "m1", "photo.png", "image/png", image_bytes()
+    )
+    auth = BffAuthorizationService(store)
+    await BffUploadService(auth, None, store)._discard_stored(stored)
+
+    class FailingMediaStorage:
+        async def delete_stored_media_async(self, _stored):
+            raise RuntimeError("storage delete failed")
+
+    await BffUploadService(auth, FailingMediaStorage(), store)._discard_stored(stored)
+
+
+async def test_upload_target_authorization_and_conflict_coverage() -> None:
+    from memorywell_bff.authorization import BffAuthorizationService
+    from memorywell_bff.upload import BffUploadService
+    from memorywell_core.errors import InvalidOperationError
+    from memorywell_core.media import (
+        MediaStorageService,
+        StoredMedia,
+        validate_media_upload,
+    )
+
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    auth = BffAuthorizationService(store)
+    failing = BffUploadService(auth, None, store)
+    owner = AuthenticatedPrincipal("subject-1", "Nana", ISSUER, scopes=("access_as_user",))
+    assert (
+        await BffUploadService(auth, None, None)._authorize_target_memory(owner, "m1", "c1", "h1")
+        is None
+    )
+    no_chronicle = await failing._authorize_target_memory(owner, "m1", None, "h1")
+    assert no_chronicle.status_code == 422
+    memory = MemoryDocument(
+        id="m-adapter",
+        household_id="h1",
+        chronicle_id="c1",
+        contributor_id="contrib-1",
+        text="Original",
+        body="Original",
+    )
+    await store.upsert_async("memories", memory.to_dict())
+    full_contributor = AuthenticatedPrincipal(
+        "subject-2", "Sam", ISSUER, scopes=("access_as_user",)
+    )
+    denied = await failing._authorize_target_memory(full_contributor, "m-adapter", "c1", "h1")
+    assert denied is not None and denied.status_code == 403
+    descriptor = validate_media_upload("m1", "note.mp3", "audio/mpeg", b"ID3" + b"\x00" * 16)
+    stored_voice = StoredMedia(descriptor)
+    assert await failing._link_memory(stored_voice, owner, "missing", "c1", "h1") is False
+
+    class ConflictStore(InMemoryBffCosmosStore):
+        async def replace_if_version_async(self, entity, document, expected_version):
+            if entity == "memories":
+                return None
+            return await super().replace_if_version_async(entity, document, expected_version)
+
+    conflict_store = ConflictStore()
+    await seed(conflict_store)
+    await conflict_store.upsert_async("memories", memory.to_dict())
+    conflict_upload = BffUploadService(
+        BffAuthorizationService(conflict_store),
+        MediaStorageService(InMemoryMediaBlobStore()),
+        conflict_store,
+    )
+    try:
+        await conflict_upload._link_memory(stored_voice, owner, "m-adapter", "c1", "h1")
+    except InvalidOperationError as error:
+        assert "Concurrent update conflict" in str(error)
+    else:
+        raise AssertionError("conflict was not raised")
+
+
+async def test_replay_entry_validation_and_context_coverage() -> None:
+    from memorywell_bff.contributor_api import ContributorApiService
+
+    valid_entry = {
+        "existing": {
+            "requestDigest": "d",
+            "status": "completed",
+            "resourceId": "m1",
+        },
+        "digest": "d",
+    }
+    assert (
+        ContributorApiService._replay_entry_error(
+            valid_entry, operation="create", resource_type="memory"
+        )[1]
+        == "m1"
+    )
+    invalid_entries = [
+        None,
+        {"existing": "bad"},
+        {"existing": {"requestDigest": "d", "status": "pending"}, "digest": "d"},
+        {"existing": {"requestDigest": "d", "status": "other"}, "digest": "d"},
+        {
+            "existing": {
+                "requestDigest": "d",
+                "status": "completed",
+                "operation": "other",
+                "resourceId": "m1",
+            },
+            "digest": "d",
+        },
+        {
+            "existing": {
+                "requestDigest": "d",
+                "status": "completed",
+                "resourceType": "media",
+                "resourceId": "m1",
+            },
+            "digest": "d",
+        },
+        {"existing": {"requestDigest": "d", "status": "completed"}, "digest": "d"},
+    ]
+    for entry in invalid_entries:
+        result = ContributorApiService._replay_entry_error(
+            entry, operation="create", resource_type="memory"
+        )
+        if entry is None:
+            assert result == (None, None, None)
+        else:
+            assert result[2] is not None
+
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await add_grant(store)
+    app = make_app(store, token_fixture()[1])
+    owner = AuthenticatedPrincipal("subject-1", "Nana", ISSUER, scopes=("access_as_user",))
+    forbidden = await app.contributor.resolve()._replay_resource(
+        owner,
+        {},
+        context=None,
+        chronicle_id="c1",
+        resource_type="memory",
+        resource_id="m1",
+    )
+    assert forbidden.status_code == 403
+
+
+async def test_stale_pending_and_upload_authorization_coverage() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await add_grant(store)
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    contributor = app.contributor.resolve()
+    principal = AuthenticatedPrincipal("subject-1", "Nana", ISSUER, client_id="ai-client-1")
+    digest = "digest"
+    assert (
+        await contributor._recover_stale_pending(
+            {"status": "pending", "requestDigest": digest, "createdAt": "2020-01-01T00:00:00Z"},
+            "id",
+            principal,
+            "key",
+            "memories.create",
+            digest,
+        )
+        is None
+    )
+    assert (
+        await contributor._recover_stale_pending(
+            {"status": "pending", "requestDigest": "other", "createdAt": "2020-01-01T00:00:00Z"},
+            "id",
+            principal,
+            "key",
+            "memories.create",
+            digest,
+        )
+        is None
+    )
+    assert (
+        await contributor._recover_stale_pending(
+            {"status": "pending", "requestDigest": digest},
+            "id",
+            principal,
+            "key",
+            "memories.create",
+            digest,
+        )
+        is None
+    )
+
+    class RejectMutationStore(InMemoryBffCosmosStore):
+        async def mutate_entity_async(self, entity, document_id, partition_key, mutator, *args):
+            del entity, document_id, partition_key, args
+            return mutator({"id": "id", "status": "completed", "requestDigest": "changed"})
+
+    reject_service = make_app(RejectMutationStore(), verifier).contributor.resolve()
+    assert (
+        await reject_service._recover_stale_pending(
+            {"status": "pending", "requestDigest": digest, "createdAt": "2020-01-01T00:00:00Z"},
+            "id",
+            principal,
+            "key",
+            "memories.create",
+            digest,
+        )
+        is None
+    )
+
+    await store.upsert_async(
+        "memories",
+        MemoryDocument(
+            id="m1",
+            household_id="h1",
+            chronicle_id="c1",
+            contributor_id="contrib-1",
+            text="Memory",
+            body="Memory",
+        ).to_dict(),
+    )
+    await store.upsert_async(
+        "transcripts",
+        {"id": "t1", "householdId": "h1", "chronicleId": "c1", "text": "No memory"},
+    )
+    await store.upsert_async(
+        "transcripts",
+        {
+            "id": "t2",
+            "householdId": "h1",
+            "chronicleId": "c1",
+            "memoryId": "m1",
+            "contributorId": "contrib-2",
+        },
+    )
+    context = {"householdId": "h1"}
+    assert (
+        await contributor._replay_media(principal, {}, context, "c1", "missing")
+    ).status_code == 404
+    observer = AuthenticatedPrincipal("subject-3", "Olive", ISSUER, client_id="ai-client-1")
+    assert (await contributor._replay_media(observer, {}, context, "c1", "m1")).status_code == 403
+    transcript_body, _ = await contributor._replay_stored_resource(
+        principal, context, "c1", "transcript", "t1"
+    )
+    assert transcript_body["id"] == "t1"
+    full_contributor = AuthenticatedPrincipal("subject-2", "Sam", ISSUER, client_id="ai-client-1")
+    denied_transcript = await contributor._replay_stored_resource(
+        full_contributor, context, "c1", "transcript", "t2"
+    )
+    assert denied_transcript.status_code == 403
+
+    await add_grant(store, subject="subject-2", scopes=ALL_API_SCOPES, grant_id="grant-2")
+    await store.upsert_async(
+        "memories",
+        MemoryDocument(
+            id="m2",
+            household_id="h1",
+            chronicle_id="c1",
+            contributor_id="contrib-1",
+            text="Owner memory",
+            body="Owner memory",
+        ).to_dict(),
+    )
+    content_type, body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", "m2"),
+            ("kind", "photo"),
+            ("file", ("photo.png", "image/png", image_bytes())),
+        ]
+    )
+    full_token = token("subject-2")
+    media_denied = await app.handlers.contributor_memory_media(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/chronicles/c1/memories/m2/media",
+            bearer(full_token, **{"Content-Type": content_type}),
+            body,
+        )
+    )
+    assert media_denied.status_code == 403
+    missing_media = await app.handlers.contributor_memory_media(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/chronicles/c1/memories/missing/media",
+            bearer(full_token, **{"Content-Type": content_type}),
+            body,
+        )
+    )
+    assert missing_media.status_code == 404
+    await add_grant(
+        store,
+        subject="subject-2",
+        scopes=ALL_API_SCOPES,
+        grant_id="grant-transcript",
+    )
+    transcript_denied = await app.handlers.contributor_memory_transcript(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/chronicles/c1/memories/m2/transcript",
+            bearer(full_token),
+            b'{"text":"Denied"}',
+        )
+    )
+    assert transcript_denied.status_code == 403
+
+
+async def test_race_and_api_payload_edge_coverage() -> None:
+    class RaceStore(InMemoryBffCosmosStore):
+        def __init__(self) -> None:
+            super().__init__()
+            self.raced = False
+
+        async def create_if_absent_async(self, entity: str, document: dict[str, Any]) -> bool:
+            if entity == "idempotencyKeys" and not self.raced:
+                self.raced = True
+                await super().create_if_absent_async(
+                    entity,
+                    {**document, "createdAt": "2020-01-01T00:00:00+00:00"},
+                )
+                return False
+            return await super().create_if_absent_async(entity, document)
+
+    store = RaceStore()
+    await seed(store)
+    await add_grant(store)
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    recovered = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/chronicles/c1/memories",
+            bearer(token(), **{"Idempotency-Key": "race-key"}),
+            b'{"text":"Raced memory"}',
+        )
+    )
+    assert recovered.status_code == 201
+    rejected = await app.handlers.integration_grants_collection(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/grants",
+            bearer(token("subject-1", "access_as_user")),
+            b'{"chronicleId":"c1","scopes":["memory.read"],"clientId":123}',
+        )
+    )
+    assert rejected.status_code == 422
