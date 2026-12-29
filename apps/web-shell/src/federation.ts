@@ -8,15 +8,13 @@ let hostInitialization: Promise<void> | null = null;
  * lazily with their own remoteEntry metadata when a remote route is visited.
  */
 export function ensureHostFederation(): Promise<void> {
-  if (!hostInitialization) {
-    hostInitialization = initFederation().then(
-      () => undefined,
-      (error: unknown) => {
-        hostInitialization = null;
-        console.warn('Native Federation host initialization warning:', error);
-        throw error;
-      },
-    );
-  }
+  hostInitialization ??= initFederation().then(
+    () => undefined,
+    (error: unknown) => {
+      hostInitialization = null;
+      console.warn('Native Federation host initialization warning:', error);
+      throw error;
+    },
+  );
   return hostInitialization;
 }
