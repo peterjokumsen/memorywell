@@ -11,7 +11,6 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from azure.core import MatchConditions
-from azure.cosmos import PartitionKey
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
     CosmosHttpResponseError,
