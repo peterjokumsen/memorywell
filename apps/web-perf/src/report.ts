@@ -294,7 +294,11 @@ function evaluateBudgets(samples: readonly PerfSample[]): BudgetResult[] {
     .map((request) => request.durationMs)
     .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
   const warmDashboardReady = warm
-    .filter((sample) => sample.journey !== 'public-landing')
+    .filter((sample) => sample.journey === 'authenticated-dashboard')
+    .map((sample) => sample.metrics.dataReadyMs)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  const warmNavigationReady = warm
+    .filter((sample) => sample.journey === 'authenticated-navigation')
     .map((sample) => sample.metrics.dataReadyMs)
     .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
   return [
@@ -321,10 +325,17 @@ function evaluateBudgets(samples: readonly PerfSample[]): BudgetResult[] {
     ),
     budgetResult(
       'warm-dashboard-data-ready',
-      'Warm authenticated dashboard data ready',
+      'Warm authenticated dashboard document load data ready',
       'dataReadyMs',
       2000,
       warmDashboardReady,
+    ),
+    budgetResult(
+      'warm-navigation-data-ready',
+      'Warm authenticated SPA navigation data ready',
+      'dataReadyMs',
+      2000,
+      warmNavigationReady,
     ),
   ];
 }

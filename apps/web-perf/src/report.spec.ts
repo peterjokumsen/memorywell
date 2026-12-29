@@ -186,11 +186,20 @@ describe('performance report builder', () => {
         auth: true,
         metrics: { ...sample().metrics, dataReadyMs: 3100 },
       }),
+      sample({
+        journey: 'authenticated-navigation',
+        cohort: 'warm',
+        repetition: 1,
+        auth: true,
+        metrics: { ...sample().metrics, dataReadyMs: 500 },
+        requests: [],
+        errors: [],
+      }),
     ];
 
     const report = buildReport(metadata({ authEnabled: true, authReason: null }), samples);
-    expect(report.summary.sampleCount).toBe(5);
-    expect(report.summary.groups).toHaveLength(5);
+    expect(report.summary.sampleCount).toBe(6);
+    expect(report.summary.groups).toHaveLength(6);
     expect(report.availability.publicLanding.status).toBe('measured');
     expect(report.availability.authenticated.status).toBe('measured');
     const publicCold = report.summary.groups.find(
@@ -207,7 +216,14 @@ describe('performance report builder', () => {
         expect.objectContaining({
           id: 'warm-dashboard-data-ready',
           observedMs: 2400,
+          sampleCount: 1,
           met: false,
+        }),
+        expect.objectContaining({
+          id: 'warm-navigation-data-ready',
+          observedMs: 500,
+          sampleCount: 1,
+          met: true,
         }),
       ]),
     );
