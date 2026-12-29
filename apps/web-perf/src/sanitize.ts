@@ -27,6 +27,20 @@ const SAFE_API_SEGMENTS = new Set([
 ]);
 
 const TRACEPARENT = /^00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$/;
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LONG_HEX_SEGMENT = /^[0-9a-f]{32,}$/i;
+
+function sanitizeGenericPath(path: string): string {
+  if (/^\/https?:\/\//i.test(path)) {
+    return '/:embedded-url';
+  }
+  return path
+    .split('/')
+    .map((segment, index) =>
+      index > 0 && (UUID_SEGMENT.test(segment) || LONG_HEX_SEGMENT.test(segment)) ? ':id' : segment,
+    )
+    .join('/');
+}
 
 export function sanitizePath(pathname: string): string {
   const path = pathname.startsWith('/') ? pathname : `/${pathname}`;
@@ -43,12 +57,21 @@ export function sanitizePath(pathname: string): string {
       });
     return `/${segments.join('/')}`;
   }
-  return path;
+  return sanitizeGenericPath(path);
+}
+
+function blobOrigin(parsed: URL): string | null {
+  try {
+    return new URL(parsed.pathname).origin;
+  } catch {
+    return null;
+  }
 }
 
 /**
  * Produces a report-safe request URL with query/fragment/credentials removed
- * and opaque API identifiers replaced. Same-origin URLs stay relative.
+ * and opaque identifiers replaced. Same-origin URLs stay relative; non-http(s)
+ * schemes are reduced to fixed categories without path/payload data.
  */
 export function sanitizeUrl(rawUrl: string, baseOrigin: string): string {
   let parsed: URL;
@@ -56,6 +79,12 @@ export function sanitizeUrl(rawUrl: string, baseOrigin: string): string {
     parsed = new URL(rawUrl);
   } catch {
     return '[invalid-url]';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    if (parsed.protocol === 'blob:') {
+      return blobOrigin(parsed) === baseOrigin ? 'blob:same-origin' : 'blob:external';
+    }
+    return `${parsed.protocol}redacted`;
   }
   const path = sanitizePath(parsed.pathname);
   return parsed.origin === baseOrigin ? path : `${parsed.origin}${path}`;

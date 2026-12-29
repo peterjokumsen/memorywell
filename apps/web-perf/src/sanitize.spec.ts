@@ -34,6 +34,26 @@ describe('report sanitization', () => {
     expect(sanitizePath('api/flags/f1')).toBe('/api/flags/:id');
   });
 
+  it('redacts blob/data/filesystem and generic opaque identifiers', () => {
+    expect(
+      sanitizeUrl('blob:https://dev.example.test/123e4567-e89b-12d3-a456-426614174000', base),
+    ).toBe('blob:same-origin');
+    expect(
+      sanitizeUrl('blob:https://other.example.test/123e4567-e89b-12d3-a456-426614174000', base),
+    ).toBe('blob:external');
+    expect(sanitizeUrl('data:text/html,<script>secret</script>', base)).toBe('data:redacted');
+    expect(sanitizeUrl('filesystem:https://dev.example.test/temporary/secret', base)).toBe(
+      'filesystem:redacted',
+    );
+    expect(sanitizePath('/dashboard/123e4567-e89b-12d3-a456-426614174000')).toBe('/dashboard/:id');
+    expect(sanitizePath('/https://dev.example.test/123e4567-e89b-12d3-a456-426614174000')).toBe(
+      '/:embedded-url',
+    );
+    expect(sanitizePath('/remotes/web-dashboard/remoteEntry.json')).toBe(
+      '/remotes/web-dashboard/remoteEntry.json',
+    );
+  });
+
   it('extracts only valid trace IDs and safe header tokens', () => {
     expect(sanitizeTraceparent('00-0123456789abcdef0123456789abcdef-0123456789abcdef-01')).toBe(
       '0123456789abcdef0123456789abcdef',
