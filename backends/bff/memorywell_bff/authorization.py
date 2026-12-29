@@ -419,14 +419,14 @@ class BffAuthorizationService:
             MemoryWellRole.OBSERVER,
         }:
             return False
+        if role is MemoryWellRole.FULL_CONTRIBUTOR:
+            return is_author
         private_value = document.get("isPrivate")
         is_private = private_value if isinstance(private_value, bool) else False
         if not is_private:
             return True
         if role is MemoryWellRole.OBSERVER:
             return False
-        if role is MemoryWellRole.FULL_CONTRIBUTOR:
-            return is_author
         if is_author:
             return True
         author_is_owner = await self._is_contributor_owner(target_household_id, contributor_id)
