@@ -3,7 +3,6 @@ export interface MemoryDraft {
   alias: string;
   tags: string;
   isPrivate: boolean;
-  cadence?: string;
 }
 
 export interface MemoryDraftScope {
@@ -47,7 +46,6 @@ function sanitizeDraft(value: unknown): MemoryDraft | null {
     alias: typeof record['alias'] === 'string' ? record['alias'] : '',
     tags: typeof record['tags'] === 'string' ? record['tags'] : '',
     isPrivate: record['isPrivate'] === true,
-    cadence: typeof record['cadence'] === 'string' ? record['cadence'] : undefined,
   };
 }
 

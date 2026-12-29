@@ -4,12 +4,12 @@ import { mobilePrimaryItems, navigationForRole, overflowNavItems } from './navig
 describe('shell navigation model', () => {
   it('shows every destination to Owners, including review and admin', () => {
     const labels = navigationForRole('Owner').map((item) => item.label);
-    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter', 'Review', 'Admin']);
+    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Connect AI', 'Review', 'Admin']);
   });
 
   it('limits Full Contributors to chronicle and contribution destinations', () => {
     const labels = navigationForRole('Full Contributor').map((item) => item.label);
-    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
+    expect(labels).toEqual(['Dashboard', 'Timeline', 'Capture', 'Connect AI']);
   });
 
   it('limits Observers to read-only chronicle destinations', () => {
@@ -34,7 +34,7 @@ describe('shell navigation model', () => {
       'Capture',
     ]);
     expect(overflowNavItems(ownerItems).map((item) => item.label)).toEqual([
-      'Prompter',
+      'Connect AI',
       'Review',
       'Admin',
     ]);

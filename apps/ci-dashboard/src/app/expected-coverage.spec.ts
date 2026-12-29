@@ -35,7 +35,7 @@ const expected: ExpectedScreenshotScenario[] = [
   },
   {
     platform: 'web',
-    app: 'web-chat',
+    app: 'web-integrations',
     device: 'desktop-chrome',
     state: 'ready',
     theme: 'light',

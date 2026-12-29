@@ -15,7 +15,7 @@ import (
 )
 
 var webRemotes = []string{
-	"web-dashboard", "web-timeline", "web-capture", "web-chat",
+	"web-dashboard", "web-timeline", "web-capture", "web-integrations",
 	"web-review", "web-admin", "web-admin-invite-claim",
 }
 

@@ -23,12 +23,7 @@ describe('ChronicleCardComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [ChronicleCardComponent],
-      providers: [
-        provideRouter([
-          { path: 'timeline', component: TestPageComponent },
-          { path: 'chat', component: TestPageComponent },
-        ]),
-      ],
+      providers: [provideRouter([{ path: 'timeline', component: TestPageComponent }])],
     }).compileComponents();
     fixture = TestBed.createComponent(ChronicleCardComponent);
     component = fixture.componentInstance;
@@ -102,21 +97,6 @@ describe('ChronicleCardComponent', () => {
       const [timelineLink] = fixture.nativeElement.querySelectorAll('a');
       timelineLink.click();
       expect(emitted).toEqual(['c1']);
-    });
-
-    it('emits selectChronicle when Ask Prompter is clicked', () => {
-      const emitted: string[] = [];
-      component.selectChronicle.subscribe((id) => emitted.push(id));
-      const links = fixture.nativeElement.querySelectorAll('a');
-      links[1].click();
-      expect(emitted).toEqual(['c1']);
-    });
-
-    it('hides the Ask Prompter action when the role cannot use Prompter', () => {
-      fixture.componentRef.setInput('canPrompt', false);
-      fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
-      expect(fixture.nativeElement.textContent).toContain('View Timeline');
     });
   });
 });

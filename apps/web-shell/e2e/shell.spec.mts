@@ -75,7 +75,7 @@ test.describe('shell', () => {
     await page.goto('/');
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    for (const label of ['Dashboard', 'Timeline', 'Capture', 'Prompter', 'Review', 'Admin']) {
+    for (const label of ['Dashboard', 'Timeline', 'Capture', 'Connect AI', 'Review', 'Admin']) {
       await expect(nav.getByRole('link', { name: label })).toBeVisible();
     }
     await expect(page.locator('.user-badge')).toContainText('E2E Parent');
@@ -91,7 +91,7 @@ test.describe('shell', () => {
     await page.goto('/');
 
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
-    for (const label of ['Dashboard', 'Timeline', 'Capture', 'Prompter']) {
+    for (const label of ['Dashboard', 'Timeline', 'Capture', 'Connect AI']) {
       await expect(nav.getByRole('link', { name: label })).toBeVisible();
     }
     await expect(nav.getByRole('link', { name: 'Review' })).toHaveCount(0);
@@ -111,13 +111,13 @@ test.describe('shell', () => {
     for (const label of ['Dashboard', 'Timeline']) {
       await expect(nav.getByRole('link', { name: label })).toBeVisible();
     }
-    for (const label of ['Capture', 'Prompter', 'Review', 'Admin']) {
+    for (const label of ['Capture', 'Connect AI', 'Review', 'Admin']) {
       await expect(nav.getByRole('link', { name: label })).toHaveCount(0);
     }
 
     await page.goto('/capture');
     await expect(page).toHaveURL('/dashboard');
-    await page.goto('/chat');
+    await page.goto('/integrations');
     await expect(page).toHaveURL('/dashboard');
   });
 

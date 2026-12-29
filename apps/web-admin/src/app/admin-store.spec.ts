@@ -60,7 +60,6 @@ describe('AdminStore', () => {
     canonicalRelation: 'Grandmother',
     displayAlias: { c1: 'Grandma June' },
     role: 'Owner',
-    cadence: 'monthly',
   } as Contributor;
   const invite = {
     id: 'i1',
@@ -297,52 +296,6 @@ describe('AdminStore', () => {
     });
     expect(store.chronicles()[0].name).toBe('Mila Rose');
     expect(store.feedback().tone).toBe('success');
-  });
-
-  it('creates a contributor with role, alias, and cadence', async () => {
-    const payload = {
-      name: 'Bea Hansen',
-      canonicalRelation: 'Cousin',
-      displayAlias: { c1: 'Cousin Bea' },
-      role: 'Observer' as const,
-      cadence: 'weekly' as const,
-      promptCadence: { c1: 'weekly' as const },
-    };
-    const created = { ...contributor, ...payload, id: 'p2' };
-    session.setHouseholds([household]);
-    api.listContributors.mockResolvedValue([contributor, created]);
-    api.createContributor.mockResolvedValue(created);
-    dialogs.openContributorDialog.mockResolvedValue(payload);
-
-    await store.createContributor();
-
-    expect(api.createContributor).toHaveBeenCalledWith('h1', payload);
-    expect(store.contributors()).toHaveLength(2);
-    expect(store.feedback().tone).toBe('success');
-    expect(store.feedback().message).toContain('Cousin Bea');
-  });
-
-  it('edits a contributor and refreshes the scoped list', async () => {
-    const payload = {
-      name: 'June Hansen',
-      canonicalRelation: 'Grandmother',
-      displayAlias: { c1: 'Nana' },
-      role: 'Owner' as const,
-      cadence: 'special-occasions' as const,
-      promptCadence: { c1: 'special-occasions' as const },
-    };
-    const updated = { ...contributor, ...payload };
-    session.setHouseholds([household]);
-    api.listContributors.mockResolvedValue([updated]);
-    api.updateContributor.mockResolvedValue(updated);
-    dialogs.openContributorDialog.mockResolvedValue(payload);
-
-    await store.editContributor(contributor);
-
-    expect(api.updateContributor).toHaveBeenCalledWith('p1', payload);
-    expect(store.contributors()[0].displayAlias).toEqual({ c1: 'Nana' });
-    expect(store.feedback().tone).toBe('success');
-    expect(store.feedback().message).toContain('Nana');
   });
 
   it('creates an invitation and refreshes the scoped list', async () => {

@@ -55,10 +55,10 @@
         "web-dashboard",
         "web-timeline",
         "web-capture",
-        "web-chat",
         "web-review",
         "web-admin",
-        "web-admin-invite-claim"
+        "web-admin-invite-claim",
+        "web-integrations"
       ],
       "forbiddenProjects": ["backends-bff", "backends-core", "memwell-cli", "ci-cli", "infra"]
     },

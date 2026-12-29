@@ -55,9 +55,9 @@ export const routes: Routes = [
     loadChildren: remoteRoutes('web-capture'),
   },
   {
-    path: 'chat',
+    path: 'integrations',
     canActivate: [contributorGuard],
-    loadChildren: remoteRoutes('web-chat'),
+    loadChildren: remoteRoutes('web-integrations'),
   },
   {
     path: 'review',

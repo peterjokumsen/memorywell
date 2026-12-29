@@ -16,5 +16,5 @@ const config: ApplicationConfig = {
   providers: [provideBrowserGlobalErrorListeners(), provideRouter(routes)],
 };
 
-initBrowserTelemetry('web-chat');
+initBrowserTelemetry('web-integrations');
 bootstrapApplication(RemoteRoot, config).catch((err) => console.error(err));

@@ -107,39 +107,6 @@ describe('DashboardComponent', () => {
     expect(fixture.nativeElement.querySelector('mat-select')).not.toBeNull();
   });
 
-  it('shows child context on recent moments and removes duplicate Prompter actions', async () => {
-    overview.load.mockResolvedValue({
-      chronicles: [
-        chronicle,
-        {
-          ...chronicle,
-          id: 'c2',
-          name: 'Theo',
-        },
-      ],
-      pendingReviews: 0,
-      memories: [memory, { ...memory, id: 'm2', chronicleId: 'c2', text: 'For Theo' }],
-    });
-    session.setHouseholds([household]);
-    await component.store.loadHousehold('h1');
-
-    render();
-
-    const cards = fixture.nativeElement.querySelectorAll('mw-chronicle-card');
-    expect(cards).toHaveLength(2);
-    for (const card of Array.from(cards as NodeListOf<HTMLElement>)) {
-      expect(card.textContent).not.toContain('Ask Prompter');
-    }
-    const feedCards = fixture.nativeElement.querySelectorAll(
-      'mw-recent-activity-feed mw-memory-card',
-    ) as NodeListOf<HTMLElement>;
-    expect(feedCards[0].textContent).toContain('For Child');
-    expect(feedCards[1].textContent).toContain('For Theo');
-    expect(
-      fixture.nativeElement.querySelectorAll('mw-recent-activity-feed a[href="/chat"]'),
-    ).toHaveLength(1);
-  });
-
   it('uses a contextual privacy menu in recent moments', async () => {
     session.setHouseholds([household]);
     await component.store.loadHousehold('h1');
@@ -188,28 +155,6 @@ describe('DashboardComponent', () => {
     render();
 
     expect(fixture.nativeElement.textContent).not.toContain('Pending reviews');
-  });
-
-  it('respects role permissions for dashboard actions', async () => {
-    await setRole('Observer');
-    session.setHouseholds([household]);
-    session.setChronicles([chronicle]);
-    render();
-    let text = fixture.nativeElement.textContent as string;
-    expect(text).not.toContain('Capture Memory');
-    expect(text).not.toContain('New household');
-    expect(text).not.toContain('New chronicle');
-    expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
-
-    await setRole('Full Contributor');
-    session.setHouseholds([household]);
-    session.setChronicles([chronicle]);
-    fixture.detectChanges();
-    text = fixture.nativeElement.textContent as string;
-    expect(text).toContain('Capture Memory');
-    expect(text).toContain('Ask Prompter');
-    expect(text).not.toContain('New household');
-    expect(text).not.toContain('New chronicle');
   });
 
   it('renders the recent activity error with retry when memory loading fails', async () => {

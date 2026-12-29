@@ -144,7 +144,6 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
               @for (chronicle of store.chronicles(); track chronicle.id) {
                 <mw-chronicle-card
                   [chronicle]="chronicle"
-                  [canPrompt]="false"
                   (selectChronicle)="store.selectChronicle($event)"
                 />
               }
@@ -159,7 +158,6 @@ import { RecentActivityFeedComponent } from './recent-activity-feed.component';
           [error]="store.activityError()"
           [hasMore]="store.hasMore()"
           [canManagePrivacy]="store.canManagePrivacy()"
-          [canPrompt]="store.canContribute()"
           [canContribute]="store.canContribute()"
           (retry)="store.reloadActivity()"
           (showMore)="store.showMore()"

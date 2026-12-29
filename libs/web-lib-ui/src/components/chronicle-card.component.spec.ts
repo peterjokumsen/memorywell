@@ -37,13 +37,4 @@ describe('ChronicleCardComponent', () => {
     expect(component.memoryCountLabel()).toBe('1 memory');
     expect(component.lastActivityLabel()).toBe('No memories yet');
   });
-
-  it('allows role-gated Prompt action input and emits selection', () => {
-    const component = create(chronicle);
-    expect(component.canPrompt()).toBe(true);
-    let selected = '';
-    component.selectChronicle.subscribe((id) => (selected = id));
-    component.selectChronicle.emit(chronicle.id);
-    expect(selected).toBe('c1');
-  });
 });

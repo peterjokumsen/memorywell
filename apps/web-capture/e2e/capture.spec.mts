@@ -56,9 +56,7 @@ test.describe('capture', () => {
     });
     await page.getByRole('button', { name: 'Save Memory' }).click();
 
-    await expect(
-      page.getByText('Memory saved with voice note queued for transcription and photo.'),
-    ).toBeVisible();
+    await expect(page.getByText('Memory saved with voice note and photo.')).toBeVisible();
     const uploads = requests.filter(
       (request) => request.method === 'POST' && request.path === '/api/uploads',
     );

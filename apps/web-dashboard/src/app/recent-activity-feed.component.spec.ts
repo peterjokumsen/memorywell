@@ -63,19 +63,6 @@ describe('RecentActivityFeedComponent', () => {
       expect(card.textContent).toContain('Toddler years');
     });
 
-    it('shows Prompter and capture actions only when permitted', () => {
-      fixture.componentRef.setInput('memories', []);
-      fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).not.toContain('Ask Prompter');
-      expect(fixture.nativeElement.querySelector('.mw-empty-actions a')).toBeNull();
-
-      fixture.componentRef.setInput('canPrompt', true);
-      fixture.componentRef.setInput('canContribute', true);
-      fixture.detectChanges();
-      expect(fixture.nativeElement.textContent).toContain('Ask Prompter');
-      expect(fixture.nativeElement.querySelector('.mw-empty-actions a')).not.toBeNull();
-    });
-
     it('hides the show more button when there is nothing more', () => {
       fixture.componentRef.setInput('memories', [memory]);
       fixture.componentRef.setInput('hasMore', false);

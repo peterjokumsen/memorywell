@@ -81,13 +81,13 @@ describe('App (web-shell)', () => {
       'Dashboard',
       'Timeline',
       'Capture',
-      'Prompter',
+      'Connect AI',
       'Review',
       'Admin',
     ]);
 
     await signIn('Full Contributor');
-    expect(navLabels()).toEqual(['Dashboard', 'Timeline', 'Capture', 'Prompter']);
+    expect(navLabels()).toEqual(['Dashboard', 'Timeline', 'Capture', 'Connect AI']);
 
     await signIn('Observer');
     expect(navLabels()).toEqual(['Dashboard', 'Timeline']);
@@ -207,7 +207,7 @@ describe('App (web-shell)', () => {
     fixture.detectChanges();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const panel = fixture.nativeElement.querySelector('#mobile-overflow-menu') as HTMLElement;
-    expect(panel.textContent).toContain('Prompter');
+    expect(panel.textContent).toContain('Connect AI');
     expect(panel.textContent).toContain('Review');
     expect(panel.textContent).toContain('Admin');
 

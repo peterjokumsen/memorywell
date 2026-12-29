@@ -320,9 +320,9 @@ importers:
 
   apps/web-capture: {}
 
-  apps/web-chat: {}
-
   apps/web-dashboard: {}
+
+  apps/web-integrations: {}
 
   apps/web-perf: {}
 

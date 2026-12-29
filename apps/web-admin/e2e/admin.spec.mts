@@ -22,7 +22,7 @@ test.describe('admin', () => {
 
     await page.getByRole('tab', { name: /Contributors/ }).click();
     await expect(page.getByText('Grandma June')).toBeVisible();
-    await expect(page.getByText('June Hansen · Grandmother · Monthly')).toBeVisible();
+    await expect(page.getByText('June Hansen · Grandmother')).toBeVisible();
     await expect(page.getByText('Uncle Sam')).toBeVisible();
 
     await page.getByRole('tab', { name: /Chronicles/ }).click();
@@ -62,7 +62,7 @@ test.describe('admin', () => {
     expect(patchRequest?.body).toMatchObject({ name: 'The Jokumsen Home' });
   });
 
-  test('owner edits a contributor role, alias, and cadence', async ({ page }) => {
+  test('owner edits a contributor role and alias', async ({ page }) => {
     await stubSession(page);
     const { requests } = await mockBff(page);
     await openAppFromShell(page, 'Admin', { viaDashboard: true });
@@ -73,21 +73,18 @@ test.describe('admin', () => {
     await dialog.getByLabel('Display alias').fill('Nana');
     await dialog.getByLabel('Role').click();
     await page.getByRole('option', { name: 'Observer' }).click();
-    await dialog.getByLabel('Prompt cadence').click();
-    await page.getByRole('option', { name: 'Weekly' }).click();
     await dialog.getByRole('button', { name: 'Save changes' }).click();
 
     await expect(page.getByText('Updated contributor "Nana".')).toBeVisible();
     const list = page.getByRole('list', { name: 'Contributors' });
     await expect(list.getByText('Nana')).toBeVisible();
-    await expect(list.getByText('June Hansen · Grandmother · Weekly')).toBeVisible();
+    await expect(list.getByText('June Hansen · Grandmother')).toBeVisible();
     const patchRequest = requests.find(
       (request) => request.method === 'PATCH' && request.path === '/api/contributors/contributor-1',
     );
     expect(patchRequest?.body).toMatchObject({
       displayAlias: { 'chronicle-1': 'Nana' },
       role: 'Observer',
-      cadence: 'weekly',
     });
   });
 
@@ -117,7 +114,6 @@ test.describe('admin', () => {
       canonicalRelation: 'Aunt',
       displayAlias: { 'chronicle-1': 'Aunt Bea' },
       role: 'Full Contributor',
-      cadence: 'monthly',
     });
   });
 

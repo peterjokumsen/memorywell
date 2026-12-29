@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppComponent } from './app.component';
 import { ComparisonViewerComponent } from './comparison-viewer.component';
 import { DashboardDataService } from './dashboard/dashboard-data.service';
@@ -135,7 +135,25 @@ function visit(url: string): void {
   window.history.replaceState(null, '', url);
 }
 
+function installReportThemeLocalStorage(): void {
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+    clear: () => values.clear(),
+    key: () => null,
+    get length() {
+      return values.size;
+    },
+  });
+}
+
 describe('AppComponent viewer', () => {
+  beforeEach(() => {
+    installReportThemeLocalStorage();
+  });
+
   it('renders summary, groups, status badges, and changed side-by-side previews', async () => {
     const fixture = await render();
     const element = fixture.nativeElement as HTMLElement;

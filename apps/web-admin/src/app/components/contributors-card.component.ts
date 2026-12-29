@@ -1,11 +1,6 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
-import {
-  cadenceForChronicle,
-  displayAliasLabel,
-  formatCadenceLabel,
-  type Contributor,
-} from '@memorywell/ts-lib-domain';
+import { displayAliasLabel, type Contributor } from '@memorywell/ts-lib-domain';
 import {
   ContributorAvatarComponent,
   EmptyStateComponent,
@@ -26,9 +21,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
           <h2 id="contributors-heading" class="section-title">
             Contributors ({{ contributors().length }})
           </h2>
-          <p class="section-description">
-            Manage roles, per-chronicle aliases and prompt cadence for relatives.
-          </p>
+          <p class="section-description">Manage roles and per-chronicle aliases for relatives.</p>
         </div>
         <button
           mat-flat-button
@@ -64,8 +57,7 @@ import { ADMIN_LIST_STYLES } from '../admin-list.styles';
                     <mw-status-badge [label]="contributor.role" tone="info" />
                   </div>
                   <span class="muted">
-                    {{ contributor.name }} · {{ contributor.canonicalRelation }} ·
-                    {{ formatCadence(contributor) }}
+                    {{ contributor.name }} · {{ contributor.canonicalRelation }}
                   </span>
                 </div>
               </div>
@@ -93,8 +85,6 @@ export class ContributorsCardComponent {
   readonly activeChronicleId = input<string | null>(null);
   readonly hasActiveHousehold = input(false);
   readonly busy = input(false);
-  readonly formatCadence = (contributor: Contributor): string =>
-    formatCadenceLabel(cadenceForChronicle(contributor, this.activeChronicleId()));
   readonly create = output<void>();
   readonly edit = output<Contributor>();
 

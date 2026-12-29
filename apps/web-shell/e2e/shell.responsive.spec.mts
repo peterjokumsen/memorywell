@@ -69,7 +69,7 @@ test.describe('responsive shell navigation', () => {
     await expect(nav.getByRole('link', { name: 'Dashboard' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Timeline' })).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Capture' })).toBeVisible();
-    await expect(nav.getByRole('link', { name: 'Prompter' })).toBeHidden();
+    await expect(nav.getByRole('link', { name: 'Connect AI' })).toBeHidden();
 
     const more = page.getByRole('button', { name: 'More navigation' });
     await expect(more).toBeVisible();
@@ -98,11 +98,11 @@ test.describe('responsive shell navigation', () => {
     await expect(more).toHaveAttribute('aria-expanded', 'true');
     const panel = page.getByRole('region', { name: 'More navigation' });
     await expect(panel).toBeVisible();
-    for (const label of ['Prompter', 'Review', 'Admin']) {
+    for (const label of ['Connect AI', 'Review', 'Admin']) {
       await expect(panel.getByRole('link', { name: label })).toBeVisible();
     }
     await expectNoHorizontalOverflow(page);
-    for (const label of ['Prompter', 'Review', 'Admin']) {
+    for (const label of ['Connect AI', 'Review', 'Admin']) {
       const box = await panel.getByRole('link', { name: label }).boundingBox();
       expect(box).not.toBeNull();
       expect((box as BoxLike).height).toBeGreaterThanOrEqual(44);
@@ -110,7 +110,7 @@ test.describe('responsive shell navigation', () => {
     }
 
     await page.keyboard.press('Tab');
-    await expect(panel.getByRole('link', { name: 'Prompter' })).toBeFocused();
+    await expect(panel.getByRole('link', { name: 'Connect AI' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(panel.getByRole('link', { name: 'Review' })).toBeFocused();
     await page.keyboard.press('Tab');
@@ -148,7 +148,7 @@ test.describe('responsive shell navigation', () => {
     await expectNoHorizontalOverflow(page);
   });
 
-  test('full contributor mobile overflow contains only Prompter', async ({ page }) => {
+  test('full contributor mobile overflow contains only Connect AI', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
     await mockBff(page);
@@ -157,7 +157,7 @@ test.describe('responsive shell navigation', () => {
     const more = page.getByRole('button', { name: 'More navigation' });
     await more.click();
     const panel = page.getByRole('region', { name: 'More navigation' });
-    await expect(panel.getByRole('link', { name: 'Prompter' })).toBeVisible();
+    await expect(panel.getByRole('link', { name: 'Connect AI' })).toBeVisible();
     await expect(panel.getByRole('link', { name: 'Review' })).toHaveCount(0);
     await expect(panel.getByRole('link', { name: 'Admin' })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
@@ -197,7 +197,7 @@ test.describe('responsive shell navigation', () => {
       const sidebar = await boxFor(page, '.shell-sidebar');
       expect(sidebar.width).toBeLessThanOrEqual(80);
       await expect(page.getByRole('button', { name: 'More navigation' })).toBeHidden();
-      for (const label of ['Dashboard', 'Timeline', 'Capture', 'Prompter', 'Review', 'Admin']) {
+      for (const label of ['Dashboard', 'Timeline', 'Capture', 'Connect AI', 'Review', 'Admin']) {
         await expect(
           page
             .getByRole('navigation', { name: 'Main navigation' })
@@ -222,7 +222,7 @@ test.describe('responsive shell navigation', () => {
 
       const sidebar = await boxFor(page, '.shell-sidebar');
       expect(sidebar.width).toBeGreaterThanOrEqual(240);
-      for (const label of ['Dashboard', 'Timeline', 'Capture', 'Prompter', 'Review', 'Admin']) {
+      for (const label of ['Dashboard', 'Timeline', 'Capture', 'Connect AI', 'Review', 'Admin']) {
         await expect(
           page
             .getByRole('navigation', { name: 'Main navigation' })

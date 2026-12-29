@@ -54,11 +54,6 @@ import { ContributorAvatarComponent, contributorInitials } from './contributor-a
         >
           View Timeline
         </a>
-        @if (canPrompt()) {
-          <a mat-stroked-button routerLink="/chat" (click)="selectChronicle.emit(chronicle().id)">
-            Ask Prompter
-          </a>
-        }
       </mat-card-actions>
     </mat-card>
   `,
@@ -191,7 +186,6 @@ import { ContributorAvatarComponent, contributorInitials } from './contributor-a
 })
 export class ChronicleCardComponent {
   readonly chronicle = input.required<ChildChronicle>();
-  readonly canPrompt = input(true);
   readonly selectChronicle = output<string>();
 
   readonly initials = computed(() => contributorInitials(this.chronicle().name));

@@ -104,18 +104,6 @@ test.describe('dashboard', () => {
     await expect(page.getByRole('menuitem', { name: 'Make public' })).toBeVisible();
   });
 
-  test('shows a single contextual Prompter affordance for contributors', async ({ page }) => {
-    await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
-    await mockBff(page);
-    await openAppFromShell(page, 'Dashboard');
-
-    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toHaveCount(1);
-    const id = await page
-      .getByRole('link', { name: 'Ask Prompter' })
-      .evaluate((element) => element.closest('mw-recent-activity-feed') !== null);
-    expect(id).toBe(true);
-  });
-
   test('multiple chronicles wrap from stacked mobile to a desktop grid', async ({ page }) => {
     await stubSession(page);
     await mockBff(page, {
@@ -268,23 +256,16 @@ test.describe('dashboard', () => {
     await expect(page.getByRole('link', { name: 'Capture Memory' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Ask Prompter' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'View Timeline' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Memory actions/ })).toHaveCount(0);
   });
 
-  test('full contributor can capture and prompt but cannot manage the household', async ({
-    page,
-  }) => {
+  test('full contributor can capture but cannot manage the household', async ({ page }) => {
     await stubSession(page, FULL_CONTRIBUTOR_PRINCIPAL);
     await mockBff(page);
     await openAppFromShell(page, 'Dashboard');
 
     await expect(page.getByRole('link', { name: 'Capture Memory' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Ask Prompter' }).first()).toBeVisible();
-    await expect(
-      page.locator('mw-recent-activity-feed').getByRole('link', { name: 'Ask Prompter' }),
-    ).toBeVisible();
     await expect(page.getByRole('button', { name: 'New household' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New chronicle' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: /Pending reviews/ })).toHaveCount(0);
