@@ -6,25 +6,27 @@ import asyncio
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from memorywell_core.invites import InviteClaimService
 from memorywell_core.security import (
     AuthenticatedPrincipal,
     CorsPolicySettings,
     PrincipalParser,
 )
 
-from .crud import BffCrudService
-from .legacy import BffLegacyMemoryService
 from .models import BffResult
-from .openapi import OpenApiContract
-from .prompt import BffPromptService
-from .prompt_chat import BffPromptChatService
-from .review import BffReviewService
-from .session import BffSessionService
-from .upload import BffUploadService
+
+if TYPE_CHECKING:
+    from memorywell_core.invites import InviteClaimService
+
+    from .crud import BffCrudService
+    from .legacy import BffLegacyMemoryService
+    from .prompt import BffPromptService
+    from .prompt_chat import BffPromptChatService
+    from .review import BffReviewService
+    from .session import BffSessionService
+    from .upload import BffUploadService
 
 _INVALID_REQUEST_BODY = "Invalid request body"
 
@@ -287,6 +289,8 @@ class BffHandlers:
         return self.response_for(request, result)
 
     async def openapi(self, request: BffHttpRequest) -> BffHttpResponse:
+        from .openapi import OpenApiContract
+
         await asyncio.sleep(0)
         return self.response_for(request, BffResult.json_result(200, OpenApiContract.build()))
 

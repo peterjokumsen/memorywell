@@ -14,15 +14,16 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .agents.guardian import Guardian
-from .events.domain import DomainEvent, IEventPublisher
 from .json_util import read_string
-from .persistence.documents import IDocumentStore
 from .persistence.uuid5 import Uuid5
 from .security import AuthenticatedPrincipal, MemoryWellRole
 from .time_util import iso, utc_now
+
+if TYPE_CHECKING:
+    from .events.domain import IEventPublisher
+    from .persistence.documents import IDocumentStore
 
 INVALID_TOKEN_MESSAGE = "Invalid invite token."
 
@@ -388,6 +389,8 @@ class InviteClaimService:
         excluded: dict[str, Any] | None,
     ) -> InviteClaimResult | None:
         existing_aliases = self._collect_aliases(contributors, excluded)
+        from .agents.guardian import Guardian
+
         ok, reason = Guardian.validate_alias(selected_alias, existing_aliases)
         if ok:
             return None
@@ -712,6 +715,8 @@ class InviteClaimService:
         existing_aliases = _normalize_aliases(
             existing_contributor.get("displayAlias") if existing_contributor is not None else None
         )
+        from .events.domain import DomainEvent
+
         invite_claimed = DomainEvent(
             "invite.claimed",
             f"invites/{context.invite_id}",
