@@ -1,0 +1,35 @@
+{
+  "name": "web-perf",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "apps/web-perf/src",
+  "projectType": "application",
+  "tags": ["scope:tools", "platform:tools"],
+  "targets": {
+    "perf": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "apps/web-perf",
+        "command": "playwright test --config playwright.perf.config.mts"
+      },
+      "inputs": ["default", "nodeShared", "^production"]
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": ["default", "nodeShared", "^production"],
+      "options": {
+        "command": "npx vitest run --root apps/web-perf"
+      }
+    },
+    "test:coverage": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "outputs": ["{workspaceRoot}/coverage/apps/web-perf"],
+      "inputs": ["default", "nodeShared", "^production"],
+      "options": {
+        "command": "npx vitest run --root apps/web-perf --coverage --coverage.reporter=lcov --coverage.reporter=json-summary --coverage.reportsDirectory=../../coverage/apps/web-perf"
+      }
+    }
+  }
+}

@@ -264,5 +264,7 @@ logs/
 !tools/memwell-cli/internal/coverage/
 
 # Playwright artifacts
+perf-auth-state.json
+.mw-perf-auth/
 test-results/
 playwright-report/

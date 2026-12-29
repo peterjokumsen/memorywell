@@ -557,6 +557,12 @@ data, project a trusted workflow report into the report directory first:
 Live Azure integration checks, including `./tools/shims/memwell verify-seed`, require
 credentials/resources and are not run in CI.
 
+Deployed dev performance benchmarking is a separate manual, opt-in Playwright
+workflow in `apps/web-perf`; see [`PERFORMANCE.md`](PERFORMANCE.md). Its offline
+report/parser fixtures run through `web-perf:test`/`test:coverage`, while live
+benchmark runs never execute in required CI, nightly automation or Pages
+publication.
+
 ## Agent behavior
 
 - **Prompter:** Questions use relevant chronicle context, avoid repeating recent
