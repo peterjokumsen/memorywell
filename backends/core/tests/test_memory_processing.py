@@ -45,7 +45,7 @@ async def test_deterministic_write_persists_memory_without_ai_or_network() -> No
     assert await documents.list_async("flags") == []
 
 
-async def test_deterministic_write_preserves_fields_and_is_idempotent() -> None:
+async def test_write_preserves_fields_and_retry_with_same_id_keeps_existing_data() -> None:
     service, repository, _documents = create_harness()
     request = MemoryWriteRequest(
         "c1",
@@ -53,6 +53,7 @@ async def test_deterministic_write_preserves_fields_and_is_idempotent() -> None:
         "Nana",
         "A memory from long ago",
         household_id="h1",
+        id="memory-retry-1",
         date="1995-04-18",
         topic="family",
         milestone="first",
@@ -61,16 +62,43 @@ async def test_deterministic_write_preserves_fields_and_is_idempotent() -> None:
         source="web",
     )
     first = await service.process_async(request)
+    await repository.update_fields_async(
+        first.id,
+        "c1",
+        {
+            "text": "Edited text",
+            "body": "Edited text",
+            "tags": ["edited"],
+            "photoUrl": "/api/media/memory-retry-1?kind=photo&variant=display",
+        },
+    )
     second = await service.process_async(request)
     assert first.id == second.id
-    assert first.date == "1995-04-18"
-    assert first.topic == "family"
-    assert first.milestone == "first"
-    assert first.milestone_chapter == "first"
-    assert first.tags == ["family", "summer"]
-    assert first.is_private is True
-    assert first.source == "web"
+    assert second.text == "Edited text"
+    assert second.tags == ["edited"]
+    assert second.photo_url is not None
+    assert second.date == "1995-04-18"
+    assert second.topic == "family"
+    assert second.milestone == "first"
+    assert second.milestone_chapter == "first"
+    assert second.is_private is True
+    assert second.source == "web"
     assert len(await repository.list_async("c1")) == 1
+
+
+async def test_writes_without_explicit_id_distinguish_identical_content() -> None:
+    service, repository, _documents = create_harness()
+    request = MemoryWriteRequest(
+        "c1",
+        "u1",
+        "Nana",
+        "Same words said twice",
+        household_id="h1",
+    )
+    first = await service.process_async(request)
+    second = await service.process_async(request)
+    assert first.id != second.id
+    assert len(await repository.list_async("c1")) == 2
 
 
 async def test_repository_retries_transient_failures_and_upserts_idempotently() -> None:
@@ -79,11 +107,11 @@ async def test_repository_retries_transient_failures_and_upserts_idempotently() 
             super().__init__()
             self.failures = 1
 
-        async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
+        async def create_async(self, memory: MemoryDocument) -> MemoryDocument:
             if self.failures > 0:
                 self.failures -= 1
                 raise RuntimeError("transient persistence failure")
-            return await super().upsert_async(memory)
+            return await super().create_async(memory)
 
     store = FlakyStore()
     repository = MemoryRepository(store, attempts=2, retry_delay=0)
@@ -251,6 +279,29 @@ async def test_mutate_document_fallback_preserves_unrelated_fields_and_handles_m
     assert updated["value"] == {"a": 1, "b": 2}
     assert await mutate_document_async(store, "contributors", "missing", "h1", update) is None
     assert await mutate_document_async(store, "contributors", "d1", "h1", lambda _doc: None) is None
+
+
+async def test_concurrent_identical_create_only_preserves_first_document() -> None:
+    import asyncio
+
+    service, repository, _documents = create_harness()
+    request = MemoryWriteRequest(
+        "c1",
+        "u1",
+        "Nana",
+        "Concurrent duplicate",
+        household_id="h1",
+        id="memory-concurrent-1",
+        tags=("first",),
+    )
+    first, second = await asyncio.gather(
+        service.process_async(request), service.process_async(request)
+    )
+    assert first.id == second.id
+    stored = await repository.get_async("memory-concurrent-1", "c1")
+    assert stored is not None
+    assert stored.tags == ["first"]
+    assert len(await repository.list_async("c1")) == 1
 
 
 async def test_memory_document_rejects_invalid_media_mapping_and_tags() -> None:

@@ -183,6 +183,11 @@ class BffUploadService:
             return _json_error(503, "Media storage is not configured")
         memory_id = _clean(form.fields.get("memory_id")) or str(uuid.uuid4())
         file = form.file
+        target_error = await self._authorize_target_memory(
+            principal, memory_id, chronicle_id, household_id
+        )
+        if target_error is not None:
+            return target_error
         try:
             stored = await self._store_media(
                 memory_id,
@@ -196,20 +201,55 @@ class BffUploadService:
             return _json_error(413, "Upload exceeds maximum size")
         except MediaValidationError as error:
             return _json_error(422, str(error))
-        return await self._finish_upload(stored, memory_id, chronicle_id, household_id, decision)
+        return await self._finish_upload(
+            stored, principal, memory_id, chronicle_id, household_id, decision
+        )
+
+    async def _authorize_target_memory(
+        self,
+        principal: AuthenticatedPrincipal,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+    ) -> BffResult | None:
+        if self._store is None or not getattr(self._store, "is_configured", False):
+            return None
+        if not chronicle_id or not chronicle_id.strip():
+            return _json_error(422, "chronicle_id is required")
+        memory = await self._store.find_async("memories", memory_id, chronicle_id)
+        if memory is None or is_deleted(memory):
+            return _json_error(404, "Memory not found")
+        decision = await self._authorization.request_scope().authorize_async(
+            principal, "memories", "PATCH", household_id, memory, chronicle_id
+        )
+        if not decision.allowed:
+            return _json_error(decision.status_code, decision.message)
+        return None
 
     async def _finish_upload(
         self,
         stored: StoredMedia,
+        principal: AuthenticatedPrincipal,
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
         decision: dict[str, Any],
     ) -> BffResult:
-        link_error = await self._link_memory_or_error(stored, memory_id, chronicle_id, household_id)
+        link_error = await self._link_memory_or_error(
+            stored, principal, memory_id, chronicle_id, household_id
+        )
         if link_error is not None:
+            await self._discard_stored(stored)
             return link_error
         return _json_result(200, self._response_payload(stored, status="stored"))
+
+    async def _discard_stored(self, stored: StoredMedia) -> None:
+        if self._media_storage is None:
+            return
+        try:
+            await self._media_storage.delete_stored_media_async(stored)
+        except Exception:
+            return
 
     async def _authorize_scope(
         self,
@@ -281,12 +321,17 @@ class BffUploadService:
     async def _link_memory_or_error(
         self,
         stored: StoredMedia,
+        principal: AuthenticatedPrincipal,
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
     ) -> BffResult | None:
         try:
-            linked = await self._link_memory(stored, memory_id, chronicle_id, household_id)
+            linked = await self._link_memory(
+                stored, principal, memory_id, chronicle_id, household_id
+            )
+        except PermissionError:
+            return _json_error(403, "Forbidden")
         except InvalidOperationError:
             return _json_error(409, "Memory changed while linking media. Please try again.")
         if not linked:
@@ -296,6 +341,7 @@ class BffUploadService:
     async def _link_memory(
         self,
         stored: StoredMedia,
+        principal: AuthenticatedPrincipal,
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
@@ -305,28 +351,57 @@ class BffUploadService:
         if not chronicle_id or not chronicle_id.strip():
             return True
         media_document = self._media_document(stored)
+        attempts = 5
+        for attempt in range(1, attempts + 1):
+            current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
+            if current is None or is_deleted(current.document):
+                return False
+            decision = await self._authorization.request_scope().authorize_async(
+                principal,
+                "memories",
+                "PATCH",
+                household_id,
+                current.document,
+                chronicle_id,
+            )
+            if not decision.allowed:
+                raise PermissionError("Media target is no longer writable")
+            candidate = self._apply_media(
+                current.document,
+                stored,
+                media_document,
+                memory_id,
+                household_id,
+            )
+            candidate.pop("_etag", None)
+            replaced = await self._store.replace_if_version_async(
+                "memories", candidate, current.version
+            )
+            if replaced is not None:
+                return True
+            if attempt < attempts:
+                await _sleep(0.01 * attempt)
+        raise InvalidOperationError("Concurrent update conflict.")
 
-        def apply_media(memory: dict[str, Any]) -> dict[str, Any] | None:
-            if is_deleted(memory):
-                return None
-            if stored.descriptor.kind is MediaKind.PHOTO:
-                memory["photoMedia"] = media_document
-                memory["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
-            else:
-                memory["audioMedia"] = media_document
-                memory["hasAudio"] = True
-                memory["audioUrl"] = f"/api/media/{memory_id}?kind=voice"
-            memory["householdId"] = memory.get("householdId") or household_id
-            memory["updatedAt"] = memory.get("updatedAt") or memory.get("createdAt")
-            return memory
-
-        linked = await self._store.mutate_entity_async(
-            "memories",
-            memory_id,
-            chronicle_id,
-            apply_media,
-        )
-        return linked is not None
+    @staticmethod
+    def _apply_media(
+        memory: dict[str, Any],
+        stored: StoredMedia,
+        media_document: dict[str, Any],
+        memory_id: str,
+        household_id: str | None,
+    ) -> dict[str, Any]:
+        updated = dict(memory)
+        if stored.descriptor.kind is MediaKind.PHOTO:
+            updated["photoMedia"] = media_document
+            updated["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
+        else:
+            updated["audioMedia"] = media_document
+            updated["hasAudio"] = True
+            updated["audioUrl"] = f"/api/media/{memory_id}?kind=voice"
+        updated["householdId"] = updated.get("householdId") or household_id
+        updated["updatedAt"] = updated.get("updatedAt") or updated.get("createdAt")
+        return updated
 
     @staticmethod
     def _media_document(stored: StoredMedia) -> dict[str, Any]:
@@ -365,6 +440,12 @@ class BffUploadService:
         if stored.derived_blobs:
             payload["derived"] = dict(stored.derived_blobs)
         return payload
+
+
+async def _sleep(delay: float) -> None:
+    import asyncio
+
+    await asyncio.sleep(delay)
 
 
 def _clean(value: str | None) -> str | None:

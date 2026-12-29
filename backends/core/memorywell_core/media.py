@@ -437,3 +437,9 @@ class MediaStorageService:
 
     async def delete_media_async(self, container: str, blob_name: str) -> None:
         await self._blobs.delete_blob_async(container, blob_name)
+
+    async def delete_stored_media_async(self, stored: StoredMedia) -> None:
+        descriptor = stored.descriptor
+        await self.delete_media_async(descriptor.container, descriptor.blob_name)
+        for blob_name in stored.derived_blobs.values():
+            await self.delete_media_async(DERIVED_CONTAINER, blob_name)

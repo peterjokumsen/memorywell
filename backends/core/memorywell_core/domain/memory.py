@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 from ..persistence.documents import IDocumentStore
 from ..persistence.memory import MemoryDocument, MemoryRepository
-from ..persistence.uuid5 import Uuid5
 from ..time_util import utc_now
 from .aliases import AliasProcessingResult, AliasService
 
@@ -63,12 +63,7 @@ class MemoryWriteService:
     @staticmethod
     def _build_memory(request: MemoryWriteRequest) -> MemoryDocument:
         now = utc_now()
-        memory_id = request.id or str(
-            Uuid5.create(
-                f"memory|{request.chronicle_id}|{request.contributor_id}|"
-                f"{request.alias}|{request.text}"
-            )
-        )
+        memory_id = request.id or str(uuid.uuid4())
         topic = (
             request.topic.strip() if request.topic and request.topic.strip() else "uncategorized"
         )

@@ -10,6 +10,7 @@ from memorywell_core.integrations import (
     GrantValidationError,
     IntegrationGrantService,
     configured_contributor_scopes,
+    configured_integration_clients,
 )
 from memorywell_core.security import AuthenticatedPrincipal
 
@@ -44,7 +45,10 @@ class BffIntegrationService:
         self._authorization = authorization
         self._settings = settings
         self._allowed_scopes = allowed_scopes or configured_contributor_scopes(settings)
-        self._grants = IntegrationGrantService(BffDocumentStore(store), self._allowed_scopes)
+        self._allowed_clients = configured_integration_clients(settings)
+        self._grants = IntegrationGrantService(
+            BffDocumentStore(store), self._allowed_scopes, self._allowed_clients
+        )
 
     async def list_async(
         self, principal: AuthenticatedPrincipal | None, query: dict[str, str] | None = None
@@ -57,7 +61,17 @@ class BffIntegrationService:
             return _json_error(503, _COSMOS_NOT_CONFIGURED)
         include_revoked = (query or {}).get("includeRevoked") == "true"
         grants = await self._grants.list_async(principal, include_revoked=include_revoked)
-        return _json_result(200, {"grants": grants, "availableScopes": list(self._allowed_scopes)})
+        available_clients = list(self._allowed_clients)
+        if not available_clients and principal.client_id and principal.client_id.strip():
+            available_clients = [principal.client_id.strip()]
+        return _json_result(
+            200,
+            {
+                "grants": [_public_grant(grant) for grant in grants],
+                "availableScopes": list(self._allowed_scopes),
+                "availableClients": available_clients,
+            },
+        )
 
     async def create_async(
         self, principal: AuthenticatedPrincipal | None, raw_body: str
@@ -79,13 +93,13 @@ class BffIntegrationService:
                 household_id,
                 chronicle_id,
                 payload.get("scopes"),
-                client_id=read_string(payload, "clientId"),
+                client_id=payload.get("clientId"),
                 expires_at=payload.get("expiresAt"),
                 role=membership.role,
             )
         except GrantValidationError as error:
             return _json_error(422, str(error))
-        return _json_result(201, grant)
+        return _json_result(201, _public_grant(grant))
 
     def _browser_write_guard(self, principal: AuthenticatedPrincipal | None) -> BffResult | None:
         if principal is None:
@@ -129,7 +143,28 @@ class BffIntegrationService:
         grant = await self._grants.revoke_async(principal, grant_id.strip())
         if grant is None:
             return _json_error(404, _NOT_FOUND)
-        return _json_result(200, grant)
+        return _json_result(200, _public_grant(grant))
+
+
+def _public_grant(grant: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: grant.get(key)
+        for key in (
+            "id",
+            "userId",
+            "identityProvider",
+            "issuer",
+            "subject",
+            "householdId",
+            "chronicleId",
+            "scopes",
+            "clientId",
+            "status",
+            "createdAt",
+            "revokedAt",
+            "expiresAt",
+        )
+    }
 
 
 def _parse_grant_payload(raw_body: str) -> dict[str, Any] | BffResult:
@@ -141,7 +176,20 @@ def _parse_grant_payload(raw_body: str) -> dict[str, Any] | BffResult:
         return _json_error(400, "Invalid request body")
     if any(
         key in payload
-        for key in ("userId", "identityProvider", "householdId", "status", "revokedAt")
+        for key in (
+            "id",
+            "userId",
+            "identityProvider",
+            "issuer",
+            "subject",
+            "householdId",
+            "status",
+            "revokedAt",
+            "createdAt",
+        )
     ):
         return _json_error(403, "Caller-supplied ownership/status fields are forbidden")
+    client_id = payload.get("clientId")
+    if client_id is not None and (not isinstance(client_id, str) or not client_id.strip()):
+        return _json_error(422, "clientId must be a non-empty string")
     return payload

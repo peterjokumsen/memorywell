@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from memorywell_core.errors import InvalidOperationError
+
 if TYPE_CHECKING:
     from memorywell_core.persistence import MemoryDocument
 
@@ -21,6 +23,18 @@ class BffMemoryStore:
         document = memory.to_dict()
         await self._store.upsert_async("memories", document)
         return MemoryDocument.from_dict(document)
+
+    async def create_async(self, memory: MemoryDocument) -> MemoryDocument:
+        from memorywell_core.persistence import MemoryDocument
+
+        document = memory.to_dict()
+        created = await self._store.create_if_absent_async("memories", document)
+        if created:
+            return MemoryDocument.from_dict(document)
+        existing = await self._store.find_async("memories", memory.id, memory.chronicle_id)
+        if existing is None:
+            raise InvalidOperationError("Memory already exists but could not be loaded.")
+        return MemoryDocument.from_dict(existing)
 
     async def update_fields_async(
         self,
