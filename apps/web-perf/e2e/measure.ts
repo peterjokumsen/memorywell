@@ -177,6 +177,40 @@ async function installPerfObservers(page: Page): Promise<void> {
   });
 }
 
+async function waitForPaintMetrics(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        let settled = false;
+        let observer: PerformanceObserver | null = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          observer?.disconnect();
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        };
+        const hasPaintMetrics = () =>
+          performance.getEntriesByName('first-contentful-paint').length > 0 &&
+          performance.getEntriesByType('largest-contentful-paint').length > 0;
+        if (hasPaintMetrics()) {
+          finish();
+          return;
+        }
+        try {
+          observer = new PerformanceObserver(() => {
+            if (hasPaintMetrics()) finish();
+          });
+          observer.observe({ type: 'paint', buffered: true });
+          observer.observe({ type: 'largest-contentful-paint', buffered: true });
+        } catch {
+          finish();
+          return;
+        }
+        setTimeout(finish, 1_000);
+      }),
+  );
+}
+
 async function collectBrowserMetrics(page: Page): Promise<BrowserMetrics> {
   return page.evaluate(() => {
     const state =
@@ -428,6 +462,7 @@ export async function measureDocumentJourney(
       await waitDashboardReady(page, config.navigationTimeoutMs);
       dataReadyMs = elapsed(navigationStart);
     }
+    await waitForPaintMetrics(page);
     const metrics = await collectBrowserMetrics(page);
     measurement.capture();
     return await buildSample(config, browser, {
@@ -473,6 +508,7 @@ export async function measureSpaNavigation(
     const contentReadyMs = elapsed(clickStart);
     await waitDashboardReady(page, config.navigationTimeoutMs);
     const dataReadyMs = elapsed(clickStart);
+    await waitForPaintMetrics(page);
     const metrics = await collectBrowserMetrics(page);
     measurement.capture();
     const notes = [
