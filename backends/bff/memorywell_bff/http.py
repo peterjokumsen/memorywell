@@ -111,6 +111,7 @@ def _to_result(
     response: BffHttpResponse, result: BffResult, cors: BffCorsPolicy, request: BffHttpRequest
 ) -> BffHttpResponse:
     response.status_code = result.status_code
+    response.headers["Cache-Control"] = "no-store"
     cors.apply(request.method, request.headers, response)
     if result.retry_after_seconds is not None and result.retry_after_seconds > 0:
         response.headers["Retry-After"] = str(result.retry_after_seconds)
