@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
 import { RouterLink } from '@angular/router';
 import { canContribute, isRecipientRole } from '@memorywell/ts-lib-domain';
 import { AuthService } from '@memorywell/web-lib-auth';
@@ -7,7 +6,7 @@ import { AuthService } from '@memorywell/web-lib-auth';
 @Component({
   selector: 'mw-landing-page',
   standalone: true,
-  imports: [RouterLink, MatButtonModule],
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="landing-page">
@@ -22,22 +21,27 @@ import { AuthService } from '@memorywell/web-lib-auth';
           <div class="hero-actions">
             @if (auth.state() === 'ready') {
               @if (isRecipientRole(auth.currentRole())) {
-                <a mat-flat-button color="primary" routerLink="/locked">View chronicle status</a>
+                <a class="mw-button mw-button--filled" routerLink="/locked">
+                  View chronicle status
+                </a>
               } @else {
-                <a mat-flat-button color="primary" routerLink="/dashboard">Open Dashboard</a>
+                <a class="mw-button mw-button--filled" routerLink="/dashboard">Open Dashboard</a>
                 @if (canContribute(auth.currentRole())) {
-                  <a mat-stroked-button routerLink="/capture">Capture a Memory</a>
+                  <a class="mw-button mw-button--outlined" routerLink="/capture">
+                    Capture a Memory
+                  </a>
                 }
               }
             } @else if (auth.signedOut()) {
               <a
-                mat-flat-button
-                color="primary"
+                class="mw-button mw-button--filled"
                 href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
               >
                 Sign in with Microsoft
               </a>
-              <a mat-stroked-button routerLink="/invite">Have an invitation? Claim it</a>
+              <a class="mw-button mw-button--outlined" routerLink="/invite">
+                Have an invitation? Claim it
+              </a>
             }
           </div>
           @if (auth.signedOut()) {

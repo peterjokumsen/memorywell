@@ -86,9 +86,10 @@ describe('lazy remote manifest and route loading', () => {
     expect(result).toHaveLength(1);
     expect(result[0]).toMatchObject({
       path: '',
-      component: RemoteUnavailableComponent,
       data: { remote: 'web-timeline' },
     });
+    expect(result[0].loadComponent).toBeTypeOf('function');
+    await expect(result[0].loadComponent?.()).resolves.toBe(RemoteUnavailableComponent);
     expect(warn).toHaveBeenCalledWith('Failed to load remote module web-timeline', error);
   });
 
@@ -101,7 +102,8 @@ describe('lazy remote manifest and route loading', () => {
       loadRemote: vi.fn(),
     });
     const result = await loader();
-    expect(result[0]).toMatchObject({ component: RemoteUnavailableComponent });
+    expect(result[0].loadComponent).toBeTypeOf('function');
+    await expect(result[0].loadComponent?.()).resolves.toBe(RemoteUnavailableComponent);
 
     const missingEntry = createRemoteRouteLoader('web-capture', {
       ensureHostFederation: async () => undefined,
@@ -109,6 +111,7 @@ describe('lazy remote manifest and route loading', () => {
       loadRemote: vi.fn(),
     });
     const missing = await missingEntry();
-    expect(missing[0]).toMatchObject({ component: RemoteUnavailableComponent });
+    expect(missing[0].loadComponent).toBeTypeOf('function');
+    await expect(missing[0].loadComponent?.()).resolves.toBe(RemoteUnavailableComponent);
   });
 });

@@ -1,5 +1,4 @@
 import type { Routes } from '@angular/router';
-import { RemoteUnavailableComponent } from './remote-unavailable.component';
 
 export interface RemoteModule {
   routes: Routes;
@@ -81,7 +80,10 @@ export function createRemoteRouteLoader(
       return [
         {
           path: '',
-          component: RemoteUnavailableComponent,
+          loadComponent: () =>
+            import('./remote-unavailable.component').then(
+              (module) => module.RemoteUnavailableComponent,
+            ),
           data: { remote: remoteName },
         },
       ];

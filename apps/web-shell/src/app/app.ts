@@ -11,8 +11,6 @@ import {
   viewChild,
 } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { MatButtonModule } from '@angular/material/button';
-import { MatMenuModule } from '@angular/material/menu';
 import {
   NavigationEnd,
   NavigationStart,
@@ -29,9 +27,11 @@ import {
   routeGuardKindForPath,
 } from '@memorywell/web-lib-auth';
 import { filter, scan } from 'rxjs';
+import { ChronicleSwitcherComponent } from './chronicle-switcher/chronicle-switcher.component';
 import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
 import { ReviewBadgeService } from './review-badge.service';
 import { SessionGateComponent } from './session-gate/session-gate.component';
+import { ShellReloadFallbackComponent } from './shell-reload-fallback.component';
 
 function initialsFor(name: string): string {
   const words = name
@@ -46,7 +46,6 @@ function initialsFor(name: string): string {
 const MOON_ICON = 'M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.4 5.4 0 0 1-8.9-7.64Z';
 const SUN_ICON =
   'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0-5h0v3h0V2zm0 17h0v3h0v-3zM2 12h3v0H2zm17 0h3v0h-3zM4.93 4.93l2.12 2.12-2.12-2.12zm12.02 12.02 2.12 2.12-2.12-2.12zM4.93 19.07l2.12-2.12-2.12 2.12zm12.02-12.02 2.12-2.12-2.12 2.12z';
-const CHEVRON_ICON = 'M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z';
 const SIGN_OUT_ICON =
   'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5-5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z';
 
@@ -57,9 +56,9 @@ const SIGN_OUT_ICON =
     RouterOutlet,
     RouterLink,
     RouterLinkActive,
-    MatButtonModule,
-    MatMenuModule,
+    ChronicleSwitcherComponent,
     SessionGateComponent,
+    ShellReloadFallbackComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -77,38 +76,22 @@ const SIGN_OUT_ICON =
           >
             <span class="chronicle-label">Chronicle</span>
             @if (chronicles().length > 1) {
-              <button
-                type="button"
-                class="chronicle-switch"
-                [matMenuTriggerFor]="chronicleMenu"
-                [attr.aria-label]="'Current chronicle: ' + chronicleName() + '. Switch chronicle'"
-              >
+              @defer (when chronicles().length > 1) {
+                <mw-chronicle-switcher
+                  [chronicles]="chronicles()"
+                  [activeChronicleId]="activeChronicleId()"
+                  [activeChronicleName]="chronicleName()"
+                  (chronicleSelected)="selectChronicle($event)"
+                />
+              } @placeholder {
                 <span class="chronicle-name">{{ chronicleName() }}</span>
-                <svg
-                  class="chronicle-chevron"
-                  viewBox="0 0 24 24"
-                  aria-hidden="true"
-                  focusable="false"
-                >
-                  <path [attr.d]="chevronIcon" />
-                </svg>
-              </button>
-              <mat-menu #chronicleMenu="matMenu" xPosition="before" yPosition="below">
-                @for (chronicle of chronicles(); track chronicle.id) {
-                  <button
-                    mat-menu-item
-                    type="button"
-                    [class.is-selected]="chronicle.id === activeChronicleId()"
-                    [attr.aria-pressed]="chronicle.id === activeChronicleId()"
-                    (click)="selectChronicle(chronicle.id)"
-                  >
-                    <span>{{ chronicle.name }}</span>
-                    @if (chronicle.id === activeChronicleId()) {
-                      <span class="chronicle-menu-check" aria-hidden="true">✓</span>
-                    }
-                  </button>
-                }
-              </mat-menu>
+              } @error {
+                <mw-shell-reload-fallback
+                  [compact]="true"
+                  title="Chronicle switcher unavailable"
+                  [message]="'Current chronicle: ' + chronicleName()"
+                />
+              }
             } @else if (chronicles().length === 1) {
               <span class="chronicle-name">{{ chronicleName() }}</span>
             } @else {
@@ -142,7 +125,11 @@ const SIGN_OUT_ICON =
               </span>
             </div>
             @if (auth.isAuthenticated()) {
-              <a mat-button class="sign-out-link" aria-label="Sign out" [href]="signOutHref">
+              <a
+                class="mw-button mw-button--text sign-out-link"
+                aria-label="Sign out"
+                [href]="signOutHref"
+              >
                 <svg class="control-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                   <path [attr.d]="signOutIcon" />
                 </svg>
@@ -151,9 +138,7 @@ const SIGN_OUT_ICON =
             }
           } @else if (auth.signedOut()) {
             <a
-              mat-flat-button
-              color="primary"
-              class="sign-in-button"
+              class="mw-button mw-button--filled sign-in-button"
               href="/.auth/login/aad?post_login_redirect_uri=/dashboard"
             >
               Sign in
@@ -258,7 +243,22 @@ const SIGN_OUT_ICON =
 
       <main id="main-content" class="shell-main" tabindex="-1">
         @if (showSessionGate() || remounting()) {
-          <mw-session-gate />
+          @defer (on immediate) {
+            <mw-session-gate />
+          } @loading {
+            <section class="session-gate shell-gate-loading" aria-live="polite" aria-busy="true">
+              <p>Checking your session…</p>
+            </section>
+          } @placeholder {
+            <section class="session-gate shell-gate-loading" aria-live="polite" aria-busy="true">
+              <p>Checking your session…</p>
+            </section>
+          } @error {
+            <mw-shell-reload-fallback
+              title="Session controls unavailable"
+              message="We could not load the session controls. Reload to try again."
+            />
+          }
         } @else {
           <router-outlet />
         }
@@ -275,7 +275,6 @@ export class App {
 
   readonly overflowOpen = signal(false);
   readonly moreIcon = NAV_ICON_PATHS.more;
-  readonly chevronIcon = CHEVRON_ICON;
   readonly signOutIcon = SIGN_OUT_ICON;
   readonly chronicles = this.session.chronicles;
   readonly activeChronicleId = this.session.activeChronicleId;
