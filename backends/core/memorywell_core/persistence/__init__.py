@@ -54,45 +54,57 @@ if TYPE_CHECKING:
     )
     from .uuid5 import Uuid5
 
-_EXPORTS: dict[str, tuple[str, str]] = {
-    "AliasProcessingResult": (".processing", "AliasProcessingResult"),
-    "AliasRequestedMessageHandler": (".handlers", "AliasRequestedMessageHandler"),
-    "AliasUpdatedMessageHandler": (".handlers", "AliasUpdatedMessageHandler"),
-    "apply_memory_updates": (".memory", "apply_memory_updates"),
-    "ConsumerEventLedger": (".ledger", "ConsumerEventLedger"),
-    "ConsumerEventPoisonException": (".ledger", "ConsumerEventPoisonException"),
-    "CosmosConfiguration": (".documents", "CosmosConfiguration"),
-    "CosmosDocumentStore": (".documents", "CosmosDocumentStore"),
-    "CosmosMemoryStore": (".memory", "CosmosMemoryStore"),
-    "CosmosVectorQuery": (".documents", "CosmosVectorQuery"),
-    "create_document_async": (".documents", "create_document_async"),
-    "DigestService": (".processing", "DigestService"),
-    "DocumentContainers": (".documents", "DocumentContainers"),
-    "EventLeaseHeldException": (".ledger", "EventLeaseHeldException"),
-    "GuardianMessageHandler": (".handlers", "GuardianMessageHandler"),
-    "GuardianProcessingService": (".processing", "GuardianProcessingService"),
-    "IConditionalDocumentStore": (".documents", "IConditionalDocumentStore"),
-    "IDocumentStore": (".documents", "IDocumentStore"),
-    "IMemoryMirror": (".memory", "IMemoryMirror"),
-    "IMemoryRepository": (".memory", "IMemoryRepository"),
-    "IMemoryStore": (".memory", "IMemoryStore"),
-    "IVectorMemoryStore": (".memory", "IVectorMemoryStore"),
-    "InMemoryDocumentStore": (".documents", "InMemoryDocumentStore"),
-    "InMemoryMemoryMirror": (".memory", "InMemoryMemoryMirror"),
-    "InMemoryMemoryStore": (".memory", "InMemoryMemoryStore"),
-    "MemoryChangeFeedProcessor": (".processing", "MemoryChangeFeedProcessor"),
-    "MemoryDigestHandler": (".handlers", "MemoryDigestHandler"),
-    "MemoryDocument": (".memory", "MemoryDocument"),
-    "MemoryProcessingService": (".processing", "MemoryProcessingService"),
-    "MemoryRepository": (".memory", "MemoryRepository"),
-    "MemoryWriteRequest": (".processing", "MemoryWriteRequest"),
-    "MemoryWriterHandler": (".handlers", "MemoryWriterHandler"),
-    "mutate_document_async": (".documents", "mutate_document_async"),
-    "OwnerReviewMessageHandler": (".handlers", "OwnerReviewMessageHandler"),
-    "PostgresConnectionString": (".postgres", "PostgresConnectionString"),
-    "PostgresMemoryMirror": (".postgres", "PostgresMemoryMirror"),
-    "ReviewFlagDocuments": (".processing", "ReviewFlagDocuments"),
-    "Uuid5": (".uuid5", "Uuid5"),
+_LAZY_MODULES: dict[str, tuple[str, ...]] = {
+    ".documents": (
+        "CosmosConfiguration",
+        "CosmosDocumentStore",
+        "CosmosVectorQuery",
+        "DocumentContainers",
+        "IConditionalDocumentStore",
+        "IDocumentStore",
+        "InMemoryDocumentStore",
+        "create_document_async",
+        "mutate_document_async",
+    ),
+    ".handlers": (
+        "AliasRequestedMessageHandler",
+        "AliasUpdatedMessageHandler",
+        "GuardianMessageHandler",
+        "MemoryDigestHandler",
+        "MemoryWriterHandler",
+        "OwnerReviewMessageHandler",
+    ),
+    ".ledger": (
+        "ConsumerEventLedger",
+        "ConsumerEventPoisonException",
+        "EventLeaseHeldException",
+    ),
+    ".memory": (
+        "CosmosMemoryStore",
+        "IMemoryMirror",
+        "IMemoryRepository",
+        "IMemoryStore",
+        "IVectorMemoryStore",
+        "InMemoryMemoryMirror",
+        "InMemoryMemoryStore",
+        "MemoryDocument",
+        "MemoryRepository",
+        "apply_memory_updates",
+    ),
+    ".postgres": ("PostgresConnectionString", "PostgresMemoryMirror"),
+    ".processing": (
+        "AliasProcessingResult",
+        "DigestService",
+        "GuardianProcessingService",
+        "MemoryChangeFeedProcessor",
+        "MemoryProcessingService",
+        "MemoryWriteRequest",
+        "ReviewFlagDocuments",
+    ),
+    ".uuid5": ("Uuid5",),
+}
+_EXPORT_MODULES = {
+    export: module_name for module_name, exports in _LAZY_MODULES.items() for export in exports
 }
 
 __all__ = [
@@ -103,10 +115,10 @@ __all__ = [
     "ConsumerEventLedger",
     "ConsumerEventPoisonException",
     "CosmosConfiguration",
-    "create_document_async",
     "CosmosDocumentStore",
     "CosmosMemoryStore",
     "CosmosVectorQuery",
+    "create_document_async",
     "DigestService",
     "DocumentContainers",
     "EventLeaseHeldException",
@@ -138,12 +150,11 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    target = _EXPORTS.get(name)
-    if target is None:
+    module_name = _EXPORT_MODULES.get(name)
+    if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module_name, attribute_name = target
     module = importlib.import_module(module_name, __name__)
-    value = getattr(module, attribute_name)
+    value = getattr(module, name)
     globals()[name] = value
     return value
 

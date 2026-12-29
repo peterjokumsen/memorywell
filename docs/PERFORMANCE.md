@@ -213,11 +213,11 @@ Before lazy assembly (commit `2d9f7c3`):
 
 After lazy assembly (this phase):
 
-- `import function_app` took ~0.16 s in-process (302 loaded modules; ~0.23–0.27 s
-  external subprocess median). `memorywell_bff.application` import was ~0.14 s
-  (175 modules).
+- `import function_app` took ~0.16 s in-process (302 loaded modules; ~0.20–0.21 s
+  external subprocess median). `memorywell_bff.application` import was ~0.10 s
+  (175 modules; ~0.13 s external).
 - `create_bff_application({"BFF_USE_IN_MEMORY_STORE": "1"})` after import took
-  ~0.39 s in-process (~0.47–0.54 s external, including Python/Functions module
+  ~0.36 s in-process (~0.44 s external, including Python/Functions module
   imports) and still did not load `memorywell_core.agents`,
   `memorywell_core.events`, `memorywell_core.media`,
   `memorywell_core.persistence.processing/postgres`, `psycopg`, PIL,
@@ -229,10 +229,12 @@ After lazy assembly (this phase):
   (`LazyBffService`) initialized once on first use. Injecting fake/test
   services still resolves to the injected objects, and `Core` persistence
   exports are lazily loaded without changing BFF/Workers behavior.
-- Regression tests (`backends/bff/tests/test_bff_cold_start.py`) verify the
-  light import path, no optional heavy module imports on session startup,
-  single lazy initialization, injected service reuse and worker entry import
-  parity. No dependency, requirements, hosting, Flex size, always-ready count
+- Regression tests (`backends/bff/tests/test_bff_cold_start.py`,
+  `backends/core/tests/test_persistence_lazy_exports.py`) verify the light
+  import path, no optional heavy module imports on session startup, lazy
+  handler resolution and patch preservation, single lazy initialization,
+  injected service reuse, worker entry import parity and lazy persistence
+  exports. No dependency, requirements, hosting, Flex size, always-ready count
   or region change was made; scale-to-zero and near-R0 guardrails remain
   unchanged.
 

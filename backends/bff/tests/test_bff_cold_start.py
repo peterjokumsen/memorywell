@@ -34,9 +34,11 @@ import json, sys
 import function_app
 heavy = HEAVY_MODULES_LITERAL
 pre = {name: name in sys.modules for name in heavy}
-assert function_app.handlers is None
-handlers = function_app._handlers()
-assert handlers is not None
+assert function_app.application is None
+assert isinstance(function_app.handlers, function_app._LazyHandlers)
+handler = function_app.handlers.health
+assert handler is not None
+assert function_app._resolve_handlers() is function_app.handlers
 post = {name: name in sys.modules for name in heavy}
 print(json.dumps({"pre": pre, "post": post, "application": function_app.application is not None}))
 """.replace("HEAVY_MODULES_LITERAL", repr(HEAVY_MODULES))
@@ -138,6 +140,44 @@ async def test_injected_optional_services_are_used_by_lazy_proxies() -> None:
     assert app.upload.resolve() is app.upload.resolve()
     assert app.prompt.resolve() is app.prompt.resolve()
     assert app.prompt_chat.resolve() is app.prompt_chat.resolve()
+
+
+def test_function_app_lazy_resolver_creates_once_and_preserves_patches(monkeypatch) -> None:
+    import function_app
+    from memorywell_bff import application as application_module
+
+    calls = 0
+
+    class FakeHandlers:
+        health = object()
+
+    class FakeApplication:
+        handlers = FakeHandlers()
+
+    def create_fake_application():
+        nonlocal calls
+        calls += 1
+        return FakeApplication()
+
+    monkeypatch.setattr(function_app, "application", None)
+    monkeypatch.setattr(function_app, "handlers", function_app._LazyHandlers())
+    monkeypatch.setattr(application_module, "create_bff_application", create_fake_application)
+
+    assert function_app.handlers.health is FakeApplication.handlers.health
+    assert calls == 1
+    assert function_app._resolve_handlers() is FakeApplication.handlers
+    assert calls == 1
+
+    patched = object()
+    monkeypatch.setattr(function_app, "handlers", patched)
+    assert function_app._resolve_handlers() is patched
+
+
+def test_default_event_publisher_and_store_paths_resolve_lazily() -> None:
+    app = create_bff_application({}, store=InMemoryBffCosmosStore())
+    assert app.event_publisher.resolve() is not None
+    default_app = create_bff_application({"BFF_USE_IN_MEMORY_STORE": "1"})
+    assert default_app.store is not None
 
 
 @pytest.mark.parametrize("module_name", ["memorywell_bff.application", "function_app"])
