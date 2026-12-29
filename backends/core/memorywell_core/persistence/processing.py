@@ -109,6 +109,11 @@ class MemoryProcessingService:
             curated.topic if request.topic is None or not request.topic.strip() else request.topic
         )
         milestone = request.milestone if request.milestone is not None else curated.milestone
+        date_value = (
+            request.date if request.date is not None and request.date.strip() else curated.date
+        )
+        if date_value is None or not date_value.strip():
+            date_value = now.date().isoformat()
         return MemoryDocument(
             id=memory_id,
             household_id=request.household_id,
@@ -123,7 +128,7 @@ class MemoryProcessingService:
             topic=topic,
             milestone=milestone,
             milestone_chapter=milestone,
-            date=request.date if request.date is not None else curated.date,
+            date=date_value,
             alias_change_requested=request.alias_change_requested or curated.alias_change_requested,
             requested_alias=request.requested_alias
             if request.requested_alias is not None

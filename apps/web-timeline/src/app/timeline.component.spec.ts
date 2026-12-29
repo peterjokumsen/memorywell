@@ -153,6 +153,27 @@ describe('TimelineComponent', () => {
     expect(text).toContain('2 memories');
   });
 
+  it('renders a legacy memory without a date safely in the undated group', async () => {
+    vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
+      memory({
+        id: 'legacy-undated',
+        date: null as unknown as string,
+        text: 'A legacy memory with no stored date',
+      }),
+    ]);
+    await setRole('Owner');
+    setChronicle();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(comp.groupedMemories().map((group) => group.label)).toEqual(['Undated memories']);
+    const text = fixture.nativeElement.textContent as string;
+    expect(text).toContain('A legacy memory with no stored date');
+    expect(text).not.toContain('null');
+    expect(text).not.toContain('Invalid Date');
+  });
+
   it('filters by contributor, month, milestone and memory type and reports result count', async () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
       memory({

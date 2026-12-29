@@ -203,6 +203,36 @@ async def test_publish_failure_after_persistence_is_retry_safe() -> None:
     assert len(events.events) == 1
 
 
+async def test_processing_preserves_explicit_historical_date_over_ai_suggestion() -> None:
+    harness = create_harness()
+    saved = await harness["processor"].process_async(
+        MemoryWriteRequest(
+            "c1",
+            "u1",
+            "Nana",
+            "A memory from long ago",
+            date="1995-04-18",
+        )
+    )
+    assert saved.date == "1995-04-18"
+
+
+async def test_processing_preserves_ai_extracted_historical_date_when_request_omits_it() -> None:
+    def respond(system: str, user: str) -> str:
+        if "score a family memory" in system.lower():
+            return FakeChat.default_chat(system, user)
+        return (
+            '{"topic":"family","milestone":null,"date":"1988-07-04",'
+            '"aliasChangeRequested":false,"requestedAlias":null}'
+        )
+
+    harness = create_harness(respond)
+    saved = await harness["processor"].process_async(
+        MemoryWriteRequest("c1", "u1", "Nana", "We watched the town fireworks")
+    )
+    assert saved.date == "1988-07-04"
+
+
 async def test_processing_service_uses_extracted_alias_request_when_present() -> None:
     def respond(system: str, user: str) -> str:
         if "score a family memory" in system.lower():
@@ -579,6 +609,7 @@ async def test_memory_processing_degrades_when_ai_models_are_unavailable() -> No
     )
     assert saved.text == "A memory kept without AI"
     assert saved.topic == "uncategorized"
+    assert saved.date == saved.created_at.date().isoformat()
     assert saved.embedding is None
     assert saved.guardian_status == "quota-deferred"
     assert not saved.change_feed_processed
