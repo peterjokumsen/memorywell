@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 import pytest
 from azure.cosmos.exceptions import (
@@ -33,6 +32,13 @@ class FakeContainer:
         self.replace_http_error = None
         self.replace_conflicts = 0
         self.before_replace_conflict = None
+        self.read_error: Exception | None = None
+
+    def read(self):
+        self.calls.append(("read_container",))
+        if self.read_error is not None:
+            raise self.read_error
+        return {"id": "fake"}
 
     def read_item(self, *, item, partition_key):
         self.calls.append(("read", item, partition_key))
@@ -92,29 +98,26 @@ class FakeContainer:
 
 
 class FakeDatabase:
-    def __init__(self, container: FakeContainer) -> None:
-        self.container = container
+    def __init__(self, containers: dict[str, FakeContainer]) -> None:
+        self.containers = containers
         self.calls: list[tuple] = []
 
-    def create_container_if_not_exists(self, *, id, partition_key):
-        self.calls.append((id, partition_key.path))
-        return self.container
+    def get_container_client(self, container_id: str):
+        self.calls.append(("get_container_client", container_id))
+        return self.containers.setdefault(container_id, FakeContainer())
 
 
 class FakeCosmosClient:
     def __init__(self) -> None:
         self.containers: dict[str, FakeContainer] = {}
-        self.database = None
+        self.database: FakeDatabase | None = None
+        self.database_id: str | None = None
         self.closed = False
 
-    def create_database_if_not_exists(self, *, id):
-        self.database_id = id
-        self.database = FakeDatabase(FakeContainer())
-        return SimpleNamespace(create_container_if_not_exists=self._create_container)
-
-    def _create_container(self, *, id, partition_key):
-        container = self.containers.setdefault(id, FakeContainer())
-        return container
+    def get_database_client(self, database_id: str):
+        self.database_id = database_id
+        self.database = FakeDatabase(self.containers)
+        return self.database
 
     def close(self):
         self.closed = True
@@ -336,6 +339,35 @@ async def test_cosmos_memory_store_update_fields_http_errors_and_conflict_exhaus
     container.replace_http_error = CosmosHttpResponseError(status_code=500, message="boom")
     with pytest.raises(CosmosHttpResponseError):
         await store.update_fields_async("m1", "c1", {"guardianStatus": "clean"})
+
+
+async def test_cosmos_stores_fail_visibly_for_missing_containers(monkeypatch) -> None:
+    store, client = _configured_store(monkeypatch, CosmosDocumentStore)
+    container = client.containers.setdefault("households", FakeContainer())
+    container.read_error = CosmosResourceNotFoundError(message="container missing")
+    with pytest.raises(CosmosResourceNotFoundError):
+        await store.get_async("households", "h1", "h1")
+    assert not hasattr(client, "create_database_if_not_exists")
+    assert not hasattr(client, "create_container_if_not_exists")
+
+    memory_store, memory_client = _configured_store(monkeypatch, CosmosMemoryStore)
+    memory_container = memory_client.containers.setdefault("memories", FakeContainer())
+    memory_container.read_error = CosmosResourceNotFoundError(message="container missing")
+    with pytest.raises(CosmosResourceNotFoundError):
+        await memory_store.list_async("c1")
+
+
+async def test_cosmos_stores_reuse_process_lifetime_container_proxies(monkeypatch) -> None:
+    store, client = _configured_store(monkeypatch, CosmosDocumentStore)
+    await store.upsert_async("contributors", {"id": "d1", "householdId": "h1"})
+    await store.get_async("contributors", "d1", "h1")
+    await store.list_async("contributors", {"householdId": "h1"})
+    assert client.database is not None
+    assert len(client.database.calls) == 1
+    reads = [
+        call for call in client.containers["contributors"].calls if call[0] == "read_container"
+    ]
+    assert len(reads) == 1
 
 
 def test_cosmos_configuration_variants_and_loopback_gateway(monkeypatch) -> None:

@@ -84,7 +84,8 @@ class BffPromptService:
         scope_document: dict[str, Any] = {"chronicleId": chronicle_id}
         if household_id is not None and household_id.strip():
             scope_document["householdId"] = household_id
-        decision = await self._authorization.authorize_async(
+        authorization = self._authorization.request_scope()
+        decision = await authorization.authorize_async(
             principal, "prompts", "POST", household_id, scope_document
         )
         if not decision.allowed:

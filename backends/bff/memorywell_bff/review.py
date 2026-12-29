@@ -56,11 +56,12 @@ class BffReviewService:
             return BffResult.text(401, "Unauthorized")
         if not flag_id or not flag_id.strip():
             return BffResult.text(400, "Missing flag id")
+        authorization = self._authorization.request_scope()
         flag = await self._store.find_async("flags", flag_id, None)
         if flag is None:
             return BffResult.text(404, "Not found")
         household_id = await self._resolve_household_id_async(flag)
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal, "flags", "POST", household_id, flag
         )
         if not decision.allowed:

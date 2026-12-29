@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol
 
 from azure.core import MatchConditions
-from azure.cosmos import PartitionKey
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
     CosmosHttpResponseError,
@@ -473,6 +473,9 @@ class CosmosMemoryStore:
     def __init__(self, settings: Settings | Mapping[str, str | None] | None) -> None:
         self._client = CosmosConfiguration.create_client(settings)
         self._database_name = CosmosConfiguration.database_name(settings)
+        self._database: Any | None = None
+        self._container: Any | None = None
+        self._container_lock = threading.Lock()
 
     @property
     def is_configured(self) -> bool:
@@ -484,14 +487,25 @@ class CosmosMemoryStore:
         return self._client
 
     async def _get_container(self) -> Any:
-        client = self._require_client()
-        return await asyncio.to_thread(self._resolve_container, client)
+        self._require_client()
+        return await asyncio.to_thread(self._resolve_container)
 
-    def _resolve_container(self, client: Any) -> Any:
-        database = client.create_database_if_not_exists(id=self._database_name)
-        return database.create_container_if_not_exists(
-            id="memories", partition_key=PartitionKey(path="/chronicleId")
-        )
+    def _resolve_container(self) -> Any:
+        cached = self._container
+        if cached is not None:
+            return cached
+        with self._container_lock:
+            cached = self._container
+            if cached is not None:
+                return cached
+            database = self._database
+            if database is None:
+                database = self._require_client().get_database_client(self._database_name)
+                self._database = database
+            container = database.get_container_client("memories")
+            container.read()
+            self._container = container
+            return container
 
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
         container = await self._get_container()
