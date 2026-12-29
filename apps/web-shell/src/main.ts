@@ -1,6 +1,5 @@
-import { initFederation } from '@angular-architects/native-federation';
+import { ensureHostFederation } from './federation';
 
-initFederation('/federation.manifest.json')
-  .catch((err) => console.warn('Native Federation manifest load warning:', err))
+ensureHostFederation()
   .then(() => import('./bootstrap'))
   .catch((err) => console.error(err));

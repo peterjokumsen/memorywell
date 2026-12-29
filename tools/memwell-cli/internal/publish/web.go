@@ -26,6 +26,10 @@ const (
 	webStepDeployRemotes     = "deploy-web-remotes"
 	webStorageAccessTimeout  = 300 * time.Second
 	webStorageAccessInterval = 15 * time.Second
+	remoteFreshCacheControl  = "no-cache, must-revalidate"
+	remoteImmutableCache     = "public, max-age=31536000, immutable"
+	remoteHashedJSPattern    = "*????????.js"
+	remoteHashedCSSPattern   = "*????????.css"
 )
 
 type webPublishState struct {
@@ -226,13 +230,36 @@ func deployRemote(ctx context.Context, opts Options, app, storageAccount string)
 		return result.ExitCode
 	}
 	opts.Log.Step("Uploading remote " + app + " to $web/remotes/" + app + "...")
-	return opts.Az.Run(ctx, az.AZ(
+	source := filepath.Join(opts.Config.Root, "dist", "apps", app, "browser")
+	uploads := []struct {
+		cacheControl string
+		pattern      string
+	}{
+		{cacheControl: remoteFreshCacheControl},
+		{cacheControl: remoteImmutableCache, pattern: remoteHashedJSPattern},
+		{cacheControl: remoteImmutableCache, pattern: remoteHashedCSSPattern},
+	}
+	for _, upload := range uploads {
+		if rc := opts.Az.Run(ctx, az.AZ(remoteUploadArgs(storageAccount, app, source, upload.cacheControl, upload.pattern)...)).ExitCode; rc != 0 {
+			return rc
+		}
+	}
+	return 0
+}
+
+func remoteUploadArgs(storageAccount, app, source, cacheControl, pattern string) []string {
+	args := []string{
 		"storage", "blob", "upload-batch",
 		flagAccountName, storageAccount, flagAuthMode, "login",
-		"--destination", "$web", "--destination-path", "remotes/"+app,
-		"--source", filepath.Join(opts.Config.Root, "dist", "apps", app, "browser"),
+		"--destination", "$web", "--destination-path", "remotes/" + app,
+		"--source", source,
+		"--content-cache-control", cacheControl,
 		"--overwrite",
-	)).ExitCode
+	}
+	if pattern != "" {
+		args = append(args, "--pattern", pattern)
+	}
+	return args
 }
 
 // resolveSWAName resolves the environment-scoped Static Web App and keeps a

@@ -105,7 +105,13 @@ describe('AuthService', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/session',
-      expect.objectContaining({ credentials: 'include' }),
+      expect.objectContaining({
+        credentials: 'include',
+        headers: expect.objectContaining({
+          Accept: 'application/json',
+          traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/),
+        }),
+      }),
     );
     expect(auth.state()).toBe('ready');
     expect(auth.isAuthenticated()).toBe(true);
@@ -251,6 +257,38 @@ describe('AuthService', () => {
     expect(auth.state()).toBe('ready');
     expect(auth.currentRole()).toBe('Observer');
     expect(session.activeHouseholdId()).toBe('h1');
+  });
+
+  it('deduplicates concurrent startup session loads and does not repeat after settling', async () => {
+    const { auth } = createService();
+    const pending = deferredResponse();
+    const fetchMock = vi.fn(() => pending.promise);
+
+    const first = auth.ensureSessionLoaded(fetchMock);
+    const second = auth.ensureSessionLoaded(fetchMock);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    pending.resolve(jsonResponse(createSessionResponse({ role: 'Owner' })));
+    await Promise.all([first, second]);
+    expect(auth.state()).toBe('ready');
+
+    await auth.ensureSessionLoaded(fetchMock);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shares an in-flight explicit refresh with startup guards', async () => {
+    const { auth } = createService();
+    const pending = deferredResponse();
+    const fetchMock = vi.fn(() => pending.promise);
+
+    const refresh = auth.loadSession(fetchMock);
+    const guard = auth.ensureSessionLoaded(fetchMock);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    pending.resolve(jsonResponse(createSessionResponse({ role: 'Observer' })));
+    await Promise.all([refresh, guard]);
+    expect(auth.state()).toBe('ready');
+    expect(auth.currentRole()).toBe('Observer');
   });
 
   it('ignores stale or out-of-order refresh responses and failures', async () => {

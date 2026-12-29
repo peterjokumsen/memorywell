@@ -13,7 +13,14 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatMenuModule } from '@angular/material/menu';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import {
+  NavigationEnd,
+  NavigationStart,
+  Router,
+  RouterLink,
+  RouterLinkActive,
+  RouterOutlet,
+} from '@angular/router';
 import { isRecipientRole } from '@memorywell/ts-lib-domain';
 import {
   AuthService,
@@ -21,7 +28,7 @@ import {
   redirectForRouteGuard,
   routeGuardKindForPath,
 } from '@memorywell/web-lib-auth';
-import { filter, map, startWith } from 'rxjs';
+import { filter, scan } from 'rxjs';
 import { NAV_ICON_PATHS, navigationForRole, overflowNavItems } from './navigation';
 import { ReviewBadgeService } from './review-badge.service';
 import { SessionGateComponent } from './session-gate/session-gate.component';
@@ -309,14 +316,31 @@ export class App {
   readonly themeToggleText = computed(() => (this.session.theme() === 'light' ? 'Dark' : 'Light'));
   readonly themeIcon = computed(() => (this.session.theme() === 'light' ? MOON_ICON : SUN_ICON));
 
-  private readonly currentUrl = toSignal(
+  private readonly initialNavigationState = {
+    settled: this.initialRouteUrl(),
+    pending: null as string | null,
+    hasSettled: false,
+  };
+  private readonly navigationState = toSignal(
     this.router.events.pipe(
-      filter((event): event is NavigationEnd => event instanceof NavigationEnd),
-      map((event) => event.urlAfterRedirects),
-      startWith(this.router.url),
+      filter(
+        (event): event is NavigationEnd | NavigationStart =>
+          event instanceof NavigationEnd || event instanceof NavigationStart,
+      ),
+      scan((state, event) => {
+        if (event instanceof NavigationEnd) {
+          return { settled: event.urlAfterRedirects, pending: null, hasSettled: true };
+        }
+        if (state.hasSettled) return state;
+        return { ...state, pending: event.url };
+      }, this.initialNavigationState),
     ),
-    { initialValue: this.router.url },
+    { initialValue: this.initialNavigationState },
   );
+  private readonly currentUrl = computed(() => {
+    const state = this.navigationState();
+    return state.hasSettled ? state.settled : (state.pending ?? state.settled);
+  });
 
   readonly moreActive = computed(() =>
     this.overflowItems().some((item) => this.currentUrl().startsWith(item.path)),
@@ -345,6 +369,7 @@ export class App {
   });
 
   constructor() {
+    void this.auth.ensureSessionLoaded();
     effect(() => {
       const state = this.auth.state();
       const kind = this.protectedRouteKind();
@@ -379,6 +404,13 @@ export class App {
         });
       }
     });
+  }
+
+  private initialRouteUrl(): string {
+    if (typeof window !== 'undefined' && window.location?.pathname) {
+      return `${window.location.pathname}${window.location.search}`;
+    }
+    return this.router.url;
   }
 
   private readySessionContext(): string {

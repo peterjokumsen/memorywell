@@ -1,4 +1,39 @@
 {
+  "globalHeaders": {
+    "Cache-Control": "no-cache, must-revalidate"
+  },
+  "routes": [
+    {
+      "route": "/*.{js,css}",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      }
+    },
+    {
+      "route": "/federation.manifest*.json",
+      "headers": {
+        "Cache-Control": "no-cache, must-revalidate"
+      }
+    },
+    {
+      "route": "/index.html",
+      "headers": {
+        "Cache-Control": "no-cache, must-revalidate"
+      }
+    },
+    {
+      "route": "/api/*",
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "route": "/.auth/*",
+      "headers": {
+        "Cache-Control": "no-store"
+      }
+    }
+  ],
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": ["/api/*", "/.auth/*", "/federation.manifest*.json", "/*.{css,js,json,ico,png,svg}"]
