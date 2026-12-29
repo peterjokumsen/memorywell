@@ -68,6 +68,13 @@ describe('shared design tokens', () => {
     expect(theme).toContain('--mw-charcoal: #292f2b');
   });
 
+  it('loads self-hosted Roboto through the shared global styles', () => {
+    expect(theme).toContain("@use '@fontsource-variable/roboto/wght.css';");
+    expect(theme).toContain("--mw-font-body: 'Roboto Variable', Roboto");
+    expect(theme).not.toMatch(/fonts\.(googleapis|gstatic)\.com|https?:\/\//);
+    expect(theme).toMatch(/plain-family:\s*\(\s*'Roboto Variable'/);
+  });
+
   it('defines semantic typography, spacing, surfaces, shape, elevation, actions and breakpoints', () => {
     for (const token of [
       '--mw-font-display',

@@ -10,6 +10,12 @@
       }
     },
     {
+      "route": "/*.{woff2,woff}",
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      }
+    },
+    {
       "route": "/federation.manifest*.json",
       "headers": {
         "Cache-Control": "no-cache, must-revalidate"
@@ -36,6 +42,11 @@
   ],
   "navigationFallback": {
     "rewrite": "/index.html",
-    "exclude": ["/api/*", "/.auth/*", "/federation.manifest*.json", "/*.{css,js,json,ico,png,svg}"]
+    "exclude": [
+      "/api/*",
+      "/.auth/*",
+      "/federation.manifest*.json",
+      "/*.{css,js,json,ico,png,svg,woff2,woff}"
+    ]
   }
 }

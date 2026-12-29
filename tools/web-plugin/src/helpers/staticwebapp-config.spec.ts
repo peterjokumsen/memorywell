@@ -38,6 +38,9 @@ describe('web-shell startup and caching configuration', () => {
     expect(routes.get('/*.{js,css}')?.['Cache-Control']).toBe(
       'public, max-age=31536000, immutable',
     );
+    expect(routes.get('/*.{woff2,woff}')?.['Cache-Control']).toBe(
+      'public, max-age=31536000, immutable',
+    );
     expect(routes.get('/federation.manifest*.json')?.['Cache-Control']).toBe(
       'no-cache, must-revalidate',
     );
@@ -46,7 +49,12 @@ describe('web-shell startup and caching configuration', () => {
     expect(routes.get('/.auth/*')?.['Cache-Control']).toBe('no-store');
     expect(config.navigationFallback?.rewrite).toBe('/index.html');
     expect(config.navigationFallback?.exclude).toEqual(
-      expect.arrayContaining(['/api/*', '/.auth/*', '/federation.manifest*.json']),
+      expect.arrayContaining([
+        '/api/*',
+        '/.auth/*',
+        '/federation.manifest*.json',
+        '/*.{css,js,json,ico,png,svg,woff2,woff}',
+      ]),
     );
   });
 });

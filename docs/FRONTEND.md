@@ -72,8 +72,13 @@ initials and labels remain AA-compliant.
 
 - Display and headings: `--mw-font-display` — Georgia with old-style serif
   fallbacks.
-- Body and controls: `--mw-font-body` — Roboto with `Segoe UI`, system UI and
-  sans-serif fallbacks (the shared font link already loads Roboto).
+- Body and controls: `--mw-font-body` — self-hosted variable Roboto
+  (`@fontsource-variable/roboto/wght.css`, latin WOFF2 subset) imported by the
+  shared global theme and applied to Angular Material and every shell/remote
+  app, with Roboto, system UI and sans-serif fallbacks. No Google Fonts CDN
+  links are used. The font licence is preserved at
+  `apps/web-shell/public/roboto-OFL-1.1.txt` and published as
+  `/roboto-OFL-1.1.txt`.
 - Type scale: `--mw-font-size-xs` (0.75rem) through `--mw-font-size-3xl`
   (2.25rem); line heights `--mw-line-height-tight` (1.2),
   `--mw-line-height-normal` (1.5) and `--mw-line-height-relaxed` (1.65).

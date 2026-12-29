@@ -205,6 +205,9 @@ importers:
       '@angular/service-worker':
         specifier: ^22.3.0
         version: 22.3.2(@angular/core@22.3.2(@angular/compiler@22.3.2)(rxjs@7.8.2))(rxjs@7.8.2)
+      '@fontsource-variable/roboto':
+        specifier: ^6.0.1
+        version: 6.0.1
       rxjs:
         specifier: ~7.8.0
         version: 7.8.2
@@ -320,6 +323,8 @@ importers:
   apps/web-chat: {}
 
   apps/web-dashboard: {}
+
+  apps/web-perf: {}
 
   apps/web-review: {}
 
@@ -1532,6 +1537,9 @@ packages:
     peerDependenciesMeta:
       '@noble/hashes':
         optional: true
+
+  '@fontsource-variable/roboto@6.0.1':
+    resolution: {integrity: sha512-WGlSZKgDzoDUWBGtNLfuSSK3o9/cnVaMZpemDB54dbIzfTWCsD2br4nfwMK5SsiQBgwb8JolusfxA/GWCN+iIw==}
 
   '@hapi/address@5.1.1':
     resolution: {integrity: sha512-A+po2d/dVoY7cYajycYI43ZbYMXukuopIsqCjh5QzsBCipDtdofHntljDlpccMjIfTy6UOkg+5KPriwYch2bXA==}
@@ -7111,6 +7119,8 @@ snapshots:
       levn: 0.4.1
 
   '@exodus/bytes@1.16.0': {}
+
+  '@fontsource-variable/roboto@6.0.1': {}
 
   '@hapi/address@5.1.1':
     dependencies:
