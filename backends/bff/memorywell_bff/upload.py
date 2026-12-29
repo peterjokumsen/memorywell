@@ -7,6 +7,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from memorywell_core.errors import InvalidOperationError
 from memorywell_core.events import DomainEvent, IEventPublisher
 from memorywell_core.media import (
     MediaKind,
@@ -199,14 +200,24 @@ class BffUploadService:
             return _json_error(413, "Upload exceeds maximum size")
         except MediaValidationError as error:
             return _json_error(422, str(error))
-        kind = stored.descriptor.kind
-        if kind is MediaKind.PHOTO:
-            await self._link_memory(stored, memory_id, chronicle_id, household_id)
+        return await self._finish_upload(stored, memory_id, chronicle_id, household_id, decision)
+
+    async def _finish_upload(
+        self,
+        stored: StoredMedia,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+        decision: dict[str, Any],
+    ) -> BffResult:
+        link_error = await self._link_memory_or_error(stored, memory_id, chronicle_id, household_id)
+        if link_error is not None:
+            return link_error
+        if stored.descriptor.kind is MediaKind.PHOTO:
             return _json_result(200, self._response_payload(stored, status="stored"))
         event_id = await self._publish_voice_event(
             stored, memory_id, chronicle_id, household_id, decision
         )
-        await self._link_memory(stored, memory_id, chronicle_id, household_id)
         return _json_result(200, self._response_payload(stored, status="queued", event_id=event_id))
 
     async def _authorize_scope(
@@ -321,17 +332,32 @@ class BffUploadService:
         }
         return document
 
+    async def _link_memory_or_error(
+        self,
+        stored: StoredMedia,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+    ) -> BffResult | None:
+        try:
+            linked = await self._link_memory(stored, memory_id, chronicle_id, household_id)
+        except InvalidOperationError:
+            return _json_error(409, "Memory changed while linking media. Please try again.")
+        if not linked:
+            return _json_error(404, "Memory not found")
+        return None
+
     async def _link_memory(
         self,
         stored: StoredMedia,
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
-    ) -> None:
+    ) -> bool:
         if self._store is None or not getattr(self._store, "is_configured", False):
-            return
+            return True
         if not chronicle_id or not chronicle_id.strip():
-            return
+            return True
         media_document = self._media_document(stored)
 
         def apply_media(memory: dict[str, Any]) -> dict[str, Any] | None:
@@ -348,12 +374,13 @@ class BffUploadService:
             memory["updatedAt"] = memory.get("updatedAt") or memory.get("createdAt")
             return memory
 
-        await self._store.mutate_entity_async(
+        linked = await self._store.mutate_entity_async(
             "memories",
             memory_id,
             chronicle_id,
             apply_media,
         )
+        return linked is not None
 
     @staticmethod
     def _response_payload(

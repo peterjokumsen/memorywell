@@ -326,3 +326,64 @@ async def test_mutate_document_fallback_handles_missing_and_rejected_updates() -
         await mutate_document_async(store, "contributors", "missing", "h1", lambda doc: doc) is None
     )
     assert await mutate_document_async(store, "contributors", "d1", "h1", lambda _doc: None) is None
+
+
+async def test_stale_guardian_cannot_resurrect_hard_deleted_memory() -> None:
+    class DeletableMemoryStore(InMemoryMemoryStore):
+        async def delete_async(self, memory_id: str) -> None:
+            async with self._gate:
+                self._items.pop(memory_id, None)
+
+    store = DeletableMemoryStore()
+    repository = MemoryRepository(store, InMemoryMemoryMirror(), attempts=2, retry_delay=0)
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+    guardian = GuardianProcessingService(repository, documents, CleanChat(), events)
+    await repository.save_async(memory_document())
+    stale = await repository.get_async("m1", "c1")
+    assert stale is not None
+    await store.delete_async("m1")
+    returned = await guardian.process_async(stale)
+    assert returned.id == "m1"
+    assert await repository.get_async("m1", "c1") is None
+
+
+async def test_stale_quota_deferral_cannot_resurrect_hard_deleted_memory() -> None:
+    class DeletableMemoryStore(InMemoryMemoryStore):
+        async def delete_async(self, memory_id: str) -> None:
+            async with self._gate:
+                self._items.pop(memory_id, None)
+
+    store = DeletableMemoryStore()
+    repository = MemoryRepository(store, InMemoryMemoryMirror(), attempts=2, retry_delay=0)
+    documents = InMemoryDocumentStore()
+    events = RecordingEventPublisher()
+    guardian = GuardianProcessingService(repository, documents, UnavailableChat(), events)
+    await repository.save_async(memory_document())
+    stale = await repository.get_async("m1", "c1")
+    assert stale is not None
+    await store.delete_async("m1")
+    returned = await guardian.defer_for_quota_async(stale)
+    assert returned.id == "m1"
+    assert await repository.get_async("m1", "c1") is None
+    assert not [event for event in events.events if event.event_type == "memory.flagged"]
+
+
+async def test_guardian_process_returns_original_when_conditional_update_misses() -> None:
+    class MissingRepository(MemoryRepository):
+        async def update_fields_async(self, memory_id, chronicle_id, updates):
+            return None
+
+    repository = MissingRepository(
+        InMemoryMemoryStore(), InMemoryMemoryMirror(), attempts=1, retry_delay=0
+    )
+    guardian = GuardianProcessingService(
+        repository,
+        InMemoryDocumentStore(),
+        CleanChat(),
+        RecordingEventPublisher(),
+    )
+    stale = memory_document()
+    result = await guardian.process_async(stale)
+    assert result is stale
+    assert await repository.get_async("m1", "c1") is None

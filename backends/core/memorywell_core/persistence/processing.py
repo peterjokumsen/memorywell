@@ -18,7 +18,7 @@ from ..events.domain import DomainEvent, IEventPublisher
 from ..json_util import read_number, read_string
 from ..time_util import iso, utc_now
 from .documents import IDocumentStore, mutate_document_async
-from .memory import MemoryDocument, MemoryRepository, apply_memory_updates
+from .memory import MemoryDocument, MemoryRepository
 from .uuid5 import Uuid5
 
 
@@ -258,10 +258,7 @@ class GuardianProcessingService:
         if memory.embedding is not None:
             updates["embedding"] = list(memory.embedding)
         saved = await self._repository.update_fields_async(memory.id, memory.chronicle_id, updates)
-        if saved is not None:
-            return saved
-        updated = apply_memory_updates(memory, updates)
-        return await self._repository.save_async(updated)
+        return saved if saved is not None else memory
 
     async def _write_flag(
         self,
@@ -298,8 +295,7 @@ class GuardianProcessingService:
             updates["embedding"] = list(memory.embedding)
         saved = await self._repository.update_fields_async(memory.id, memory.chronicle_id, updates)
         if saved is None:
-            memory = apply_memory_updates(memory, updates)
-            saved = await self._repository.save_async(memory)
+            return memory
         event = Guardian.emit_memory_flagged(
             saved.id,
             GuardianScore(safety=1, reasons=("ai-quota-deferred",)),

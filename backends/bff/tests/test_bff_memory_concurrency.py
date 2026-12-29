@@ -312,3 +312,51 @@ async def test_bff_document_mutation_updates_contributor_alias_without_clobberin
     assert contributor is not None
     assert contributor["displayAlias"]["c1"] == "Nana"
     assert contributor["persona"] == "warm-family"
+
+
+async def _soft_delete_memory(store: InMemoryBffCosmosStore) -> None:
+    deleted = await BffCrudService(store).item_async(
+        owner(), "memories", "m1", "DELETE", {"chronicleId": "c1"}, None
+    )
+    assert deleted.status_code == 204
+
+
+async def test_worker_processing_and_bff_soft_delete_preserve_deletion_in_both_orders() -> None:
+    for worker_first in (False, True):
+        store = InMemoryBffCosmosStore()
+        await seed_memory(store)
+        repository = MemoryRepository(
+            BffMemoryStore(store), InMemoryMemoryMirror(), attempts=2, retry_delay=0
+        )
+        guardian = GuardianProcessingService(
+            repository, BffDocumentStore(store), CleanChat(), RecordingEventPublisher()
+        )
+        snapshot = await repository.get_async("m1", "c1")
+        assert snapshot is not None
+        if worker_first:
+            await guardian.process_async(snapshot)
+            await _soft_delete_memory(store)
+        else:
+            await _soft_delete_memory(store)
+            await guardian.process_async(snapshot)
+        stored = await store.find_async("memories", "m1", "c1")
+        assert stored is not None
+        assert stored["isDeleted"] is True
+        assert stored["deletedAt"]
+        assert stored["text"] == "Original memory"
+
+
+async def test_worker_processing_does_not_recreate_hard_deleted_memory() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed_memory(store)
+    repository = MemoryRepository(
+        BffMemoryStore(store), InMemoryMemoryMirror(), attempts=2, retry_delay=0
+    )
+    guardian = GuardianProcessingService(
+        repository, BffDocumentStore(store), CleanChat(), RecordingEventPublisher()
+    )
+    snapshot = await repository.get_async("m1", "c1")
+    assert snapshot is not None
+    await store.delete_async("memories", "m1", "c1")
+    await guardian.process_async(snapshot)
+    assert await store.find_async("memories", "m1", "c1") is None
