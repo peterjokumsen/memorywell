@@ -56,3 +56,27 @@ with Nx Release on push to `main` (and via manual dispatch); see
 
 `.github/workflows/teardown.yml` manages scheduled Azure teardown; see
 [`docs/CI_TEARDOWN.md`](docs/CI_TEARDOWN.md) for setup and operation.
+
+## VS Code
+
+Open the repository/worktree root with `code .`. Install the pinned Node/pnpm
+toolchain, run `pnpm install` and `(cd backends && uv sync --frozen --all-packages --all-groups)`.
+Install recommended extensions; select the workspace TypeScript version
+and the Python interpreter in `backends/.venv` (Python 3.11).
+
+- **Dev: Start** runs the existing local development stack. Follow the local
+  prerequisites in the repository documentation, including Docker, Azure
+  Functions Core Tools and synthetic local settings. Individual service tasks
+  are available. Do not use live settings.
+- Once the shell is ready, launch **Debug: Angular application**. For runtime
+  BFF debugging, start the local BFF and select its Python Functions worker in
+  **Debug: Attach to local Python worker** (OS process-attach permission required).
+  **Debug: BFF unit tests** uses the selected uv interpreter. For Go, open a
+  Go file and run **Debug: Go package tests** using Delve. These debug entries
+  do not deploy or provision.
+- Tasks under **Validate** delegate to existing Nx targets or scripts;
+  fetch origin/main before affected validation, and use NX_NO_CLOUD=true
+  when validating offline. They do not replace the documented quality gates.
+- Fixed ports and emulator/container names are shared on the host. Stop
+  other worktree services before starting the stack. Never copy secrets or
+  local settings into .vscode. No task starts automatically.
