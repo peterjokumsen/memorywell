@@ -3,15 +3,11 @@ package publish
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
-	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 )
 
 func TestPreparePythonArtifactIsCleanDeterministicAndIncludesCoreWheel(t *testing.T) {
@@ -120,57 +116,6 @@ func TestPreparePythonArtifactIsCleanDeterministicAndIncludesCoreWheel(t *testin
 	}
 }
 
-func TestCoreChangesInvalidateBothHostsAndHostChangesAreIsolated(t *testing.T) {
-	opts, _ := newPublishOptions(t, nil)
-	root := opts.Config.Root
-	seedPythonPublishFixture(t, root)
-	bffBefore := pythonArtifactFingerprint(root, "bff")
-	workersBefore := pythonArtifactFingerprint(root, "workers")
-	before, err := preparePythonArtifact(opts, "bff")
-	if err != nil {
-		t.Fatal(err)
-	}
-	beforeWheel := before.WheelSHA
-
-	seedPythonCoreChange(t, root)
-	if pythonArtifactFingerprint(root, "bff") == bffBefore ||
-		pythonArtifactFingerprint(root, "workers") == workersBefore {
-		t.Fatal("Core change did not invalidate both host fingerprints")
-	}
-	after, err := preparePythonArtifact(opts, "bff")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.WheelSHA == beforeWheel {
-		t.Fatal("Core change did not change shared Core wheel hash")
-	}
-	workers, err := preparePythonArtifact(opts, "workers")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if workers.WheelSHA != after.WheelSHA {
-		t.Fatal("both hosts must package the same shared Core wheel")
-	}
-
-	freshOpts, _ := newPublishOptions(t, nil)
-	seedPythonPublishFixture(t, freshOpts.Config.Root)
-	freshRoot := freshOpts.Config.Root
-	bffBase := pythonArtifactFingerprint(freshRoot, "bff")
-	workersBase := pythonArtifactFingerprint(freshRoot, "workers")
-	writeFile(t, filepath.Join(freshRoot, "backends", "workers", "memorywell_workers", "extra.py"), "X = 1\n")
-	if pythonArtifactFingerprint(freshRoot, "bff") != bffBase {
-		t.Fatal("Workers change invalidated BFF fingerprint")
-	}
-	if pythonArtifactFingerprint(freshRoot, "workers") == workersBase {
-		t.Fatal("Workers change did not invalidate Workers fingerprint")
-	}
-	writeFile(t, filepath.Join(freshRoot, "backends", "uv.lock"), "changed lock\n")
-	if pythonArtifactFingerprint(freshRoot, "bff") == bffBase ||
-		pythonArtifactFingerprint(freshRoot, "workers") == workersBase {
-		t.Fatal("lock change did not invalidate both host fingerprints")
-	}
-}
-
 func TestPythonArtifactRejectsUnsafeOrInvalidInputs(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -259,64 +204,5 @@ func TestPythonArtifactExcludesLegacySecretsAndTests(t *testing.T) {
 				t.Fatalf("zip contains forbidden %s", entry.Name)
 			}
 		}
-	}
-}
-
-func TestPublishPythonIsDryRunSafeAndDoesNotMutateSourceSettings(t *testing.T) {
-	opts, buf := newPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		switch {
-		case strings.Contains(joined, "group show"):
-			return az.Result{Stdout: "Succeeded\n"}
-		case strings.Contains(joined, "properties.state"):
-			return az.Result{Stdout: "Running\n"}
-		case strings.Contains(joined, "defaultHostName"):
-			return az.Result{Stdout: "func-mw-dev.azurewebsites.net\n"}
-		}
-		return az.Result{}
-	})
-	root := opts.Config.Root
-	seedPythonPublishFixture(t, root)
-	settingsPath := filepath.Join(root, "backends", "workers", "local.settings.json")
-	before, _ := os.ReadFile(settingsPath)
-	opts.Log.SetDryRun(true)
-	if code := PublishFunctions(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d\n%s", code, buf.String())
-	}
-	after, _ := os.ReadFile(settingsPath)
-	if string(before) != string(after) {
-		t.Fatalf("dry-run modified local.settings.json: %s", after)
-	}
-	assertNoPath(t, filepath.Join(root, ".memwell", "publish", "workers"))
-	legacyRuntime := "dot" + "net-isolated"
-	legacyFlag := "--" + "dot" + "net-version"
-	if strings.Contains(buf.String(), legacyRuntime) || strings.Contains(buf.String(), legacyFlag) {
-		t.Fatalf("legacy publish references remain:\n%s", buf.String())
-	}
-}
-
-func TestPublishFunctionsFailsClosedOnArtifactValidationError(t *testing.T) {
-	opts, _ := newPublishOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		switch {
-		case strings.Contains(joined, "group show"):
-			return az.Result{Stdout: "Succeeded\n"}
-		case strings.Contains(joined, "properties.state"):
-			return az.Result{Stdout: "Running\n"}
-		}
-		return az.Result{}
-	})
-	seedPythonPublishFixture(t, opts.Config.Root)
-	writeFile(t, filepath.Join(opts.Config.Root, "backends", "workers", "requirements.txt"), "azure-functions>=1\n")
-	if code := PublishFunctions(context.Background(), opts); code != 1 {
-		t.Fatalf("code = %d, want 1", code)
-	}
-	for _, cmd := range opts.Az.(*az.Fake).Ran() {
-		if cmd.Name == "func" {
-			t.Fatalf("func publish must not run after artifact failure: %v", cmd.Args)
-		}
-	}
-	if cache.Load(opts.Config.PublishCachePath())["publish:functions"].Success {
-		t.Fatal("failed artifact validation must not record publish cache success")
 	}
 }

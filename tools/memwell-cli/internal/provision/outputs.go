@@ -74,7 +74,7 @@ func (o *Options) matchLatestDeployment(latest map[string]string, entry deployme
 	if entry.Env != o.Config.Environment {
 		return
 	}
-	for _, unit := range []string{"foundation", "databases", "functions", "eventgrid"} {
+	for _, unit := range []string{"foundation", "databases", "functions"} {
 		if strings.HasSuffix(entry.Name, "-"+unit) {
 			latest[unit] = entry.Name
 		}
@@ -225,10 +225,7 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 		"identityPrincipalId",
 		"storageAccountName",
 		"storageAccountId",
-		"deploymentContainerName",
 		"bffDeploymentContainerName",
-		"dlqContainerName",
-		"messagingQueueNamesCsv",
 		"monitorCustomerId",
 		"monitorWorkspaceId",
 		"monitorApiVersion",
@@ -240,10 +237,8 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 		"vnetId",
 		"vnetName",
 		"privateEndpointsSubnetId",
-		"coreFunctionsSubnetId",
 		"bffFunctionsSubnetId",
 		"cosmosPrivateDnsZoneId",
-		"postgresPrivateDnsZoneId",
 		"keyVaultPrivateDnsZoneId",
 	}
 	// Network outputs are empty by design in dev; private profiles require them
@@ -270,25 +265,15 @@ func (o *Options) saveFoundationOutputs(ctx context.Context, depName string, exi
 }
 
 func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	// postgresServerName is intentionally empty when PostgreSQL is disabled.
-	// Omit it from the strict TSV readiness query in that mode, then persist the
-	// empty value so outputs remain stable if the feature is toggled back off.
 	names := []string{"keyVaultUri", "cosmosAccountEndpoint", "cosmosDatabaseName"}
-	if o.Config.EnablePostgres {
-		names = append(names, "postgresServerName")
-	}
 	names = append(names, "cosmosMode", "cosmosFreeTierEnabled", "cosmosSharedThroughput")
 	fields := sameFields(names...)
 	values, err := o.fetchOutputFields(ctx, depName, existingOnly, fields)
 	if err != nil {
 		return 1
 	}
-	saved := outputMap(fields, values)
-	if !o.Config.EnablePostgres {
-		saved["postgresServerName"] = ""
-	}
 	outputs := o.loadOutputs()
-	outputs.SetUnit("databases", saved)
+	outputs.SetUnit("databases", outputMap(fields, values))
 	if err := o.saveOutputs(outputs); err != nil {
 		return 1
 	}
@@ -300,8 +285,6 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 		outputUnit{
 			name: "functions",
 			fields: sameFields(
-				"functionAppName",
-				"functionAppFqdn",
 				"webAppUrl",
 			),
 		},
@@ -312,13 +295,6 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 				{key: "functionAppFqdn", source: "bffFunctionAppFqdn"},
 			},
 		},
-	)
-}
-
-func (o *Options) saveEventGridOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveSingleUnit(ctx, depName, "eventgrid", existingOnly,
-		"eventGridDomainName",
-		"eventGridDomainEndpoint",
 	)
 }
 

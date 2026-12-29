@@ -10,23 +10,10 @@
           {
             "type": 1,
             "content": {
-              "json": "# MemoryWell Observability\n\nCorrelated OpenTelemetry telemetry, memory safety and background delivery signals. Panels use App Insights tables; Service Bus DLQ depth is also alerted by `dlq-memwell-<env>`."
+              "json": "# MemoryWell Observability\n\nCorrelated OpenTelemetry telemetry for the single MemoryWell HTTP API. Panels use App Insights tables; no legacy queue/Event Grid DLQ signals are provisioned."
             }
           }
         ]
-      }
-    },
-    {
-      "type": 1,
-      "name": "flag-rate",
-      "content": {
-        "version": "KqlItem/1.0",
-        "title": "Guardian flag rate",
-        "query": "let flags = toscalar(customEvents | where name == \"memory.flagged\" | count);\nlet writes = toscalar(requests | where url has \"/memories\" and name has \"POST\" | count);\nprint FlagRate = todouble(flags) / max_of(1.0, todouble(writes)), Flags = flags, MemoryWrites = writes",
-        "size": 0,
-        "queryType": 0,
-        "resourceType": "microsoft.insights/components",
-        "visualization": "table"
       }
     },
     {
@@ -60,25 +47,12 @@
       "name": "function-errors",
       "content": {
         "version": "KqlItem/1.0",
-        "title": "Function and background errors",
+        "title": "API and function errors",
         "query": "traces | where severityLevel >= 3 | summarize Errors=count() by bin(timestamp, 15m), cloud_RoleName, message | take 50",
         "size": 0,
         "queryType": 0,
         "resourceType": "microsoft.insights/components",
         "visualization": "table"
-      }
-    },
-    {
-      "type": 1,
-      "name": "dlq-depth",
-      "content": {
-        "version": "KqlItem/1.0",
-        "title": "Service Bus dead-letter depth",
-        "query": "AzureMetrics | where MetricName == \"DeadletteredMessages\" | summarize DLQDepth=max(Maximum) by bin(TimeGenerated, 5m), ResourceId",
-        "size": 0,
-        "queryType": 0,
-        "resourceType": "microsoft.insights/components",
-        "visualization": "timechart"
       }
     },
     {

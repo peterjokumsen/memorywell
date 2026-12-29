@@ -19,8 +19,6 @@ BASE_NAME=memwell
 ENVIRONMENT=dev
 LOCATION=westeurope
 SUBSCRIPTION_ID=
-ENABLE_POSTGRES=false
-POSTGRES_ADMIN_PASSWORD=
 DEVELOPER_OBJECT_ID=
 EXTRA=keep-me
 `
@@ -69,15 +67,6 @@ func TestRunCreatesDotEnv(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf(".env missing %q:\n%s", want, text)
 		}
-	}
-	password := ""
-	for _, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(line, "POSTGRES_ADMIN_PASSWORD=") {
-			password = strings.TrimPrefix(line, "POSTGRES_ADMIN_PASSWORD=")
-		}
-	}
-	if len(password) != 32 {
-		t.Errorf("password length = %d, want 32", len(password))
 	}
 	info, err := os.Stat(filepath.Join(root, ".env"))
 	if err != nil {
@@ -205,24 +194,5 @@ func TestRunMissingExample(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "Missing ") {
 		t.Fatalf("log = %q", buf.String())
-	}
-}
-
-func TestGeneratePassword(t *testing.T) {
-	first, err := generatePassword(32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first) != 32 {
-		t.Fatalf("length = %d", len(first))
-	}
-	for _, r := range first {
-		if !strings.ContainsRune(passwordAlphabet, r) {
-			t.Fatalf("unexpected character %q", r)
-		}
-	}
-	second, _ := generatePassword(32)
-	if first == second {
-		t.Fatal("two generated passwords should differ")
 	}
 }

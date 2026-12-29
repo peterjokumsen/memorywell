@@ -69,7 +69,6 @@ func fixedLogOptions(root string, out io.Writer, width int, tty, unicode, verbos
 
 func TestProvisionEnvVerboseOutputIncludesContextAndStaysRedacted(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
-	opts.Config.PostgresAdminPassword = "topsecret-password"
 	t.Setenv("REUSE_DEPLOYMENT", "1")
 	cachePath := opts.Config.DeploymentCachePath()
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
@@ -150,7 +149,7 @@ func TestProvisionNonInteractiveAndCIOutputIsPlainAppendOnly(t *testing.T) {
 				"[running] Provisioning foundation",
 				"[succeeded] Provisioning foundation",
 				"Provisioning complete",
-				"Completed: 4  Skipped: 0  Failed: 0",
+				"Completed: 3  Skipped: 0  Failed: 0",
 			} {
 				if !strings.Contains(out, want) {
 					t.Errorf("output missing %q:\n%s", want, out)
@@ -360,8 +359,7 @@ func TestProvisionEnvPartialFailureSummaryAndExitCode(t *testing.T) {
 		"The name property cannot be null or empty.",
 		"Recommended action:",
 		"[not-run] Provisioning functions",
-		"[not-run] Provisioning eventgrid",
-		"+ 1 completed", "x 1 failed", ". 2 not run",
+		"+ 1 completed", "x 1 failed", ". 1 not run",
 		"Log: " + logger.ConciseRunLogPath(),
 		"Exit code: 1",
 	} {

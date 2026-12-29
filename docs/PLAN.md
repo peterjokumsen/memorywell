@@ -3,10 +3,12 @@
 A "Circle of Care" time-capsule web app (see
 `INITIAL_IDEA.md`). Each household holds per-child chronicles; owners (both
 parents), contributors (relatives), and observers add text/photo/voice-note
-moments the child unlocks later. Three lightweight event-driven agents run the
-loop: Prompter (asks), Curator (stores), Guardian (flags for owner review).
-This document is the product roadmap and phase execution contract; detailed
-product experience and architecture live in their focused documents.
+moments the child unlocks later. The current architecture is deterministic
+MemoryWell domain logic plus bring-your-own-AI access through the delegated
+contributor API/MCP ([ADR 0008](adr/0008-byoai-cutover.md)); internal Prompter/
+Curator/Guardian AI agents were retired by #545/#547–#552. This document is
+the product roadmap and phase execution contract; detailed product experience
+and architecture live in their focused documents.
 
 > **Execution status:** All active and future planning is tracked in
 > **GitHub Issues** (`peterjokumsen/memorywell`). Historical phase briefs remain
@@ -63,7 +65,11 @@ product experience and architecture live in their focused documents.
 ## Historical Phases (1–11)
 
 Phases 1–11 were executed under the prior phase-brief model and are preserved
-for historical context:
+for historical context. References below to Workers, event/queue processing,
+PostgreSQL/pgvector, vector indexes, AI agents, prompts/cadence and SWA-linked
+backends describe that historical baseline; the BYOAI cutover superseded them
+with the single BFF API, deterministic domain services, Cosmos canonical data
+without vector indexing, and BYOAI delegated access.
 
 | #           | Phase                        | Contents                                                                                                                                                                                                                                                     |
 | ----------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

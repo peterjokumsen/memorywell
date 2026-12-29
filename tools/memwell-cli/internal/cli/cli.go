@@ -328,23 +328,7 @@ func publishCommand(ctx context.Context, rc *RunContext, args []string) int {
 }
 
 func publishMenu(rc *RunContext) []string {
-	fmt.Fprintln(rc.Stderr, "What would you like to publish?")
-	fmt.Fprintln(rc.Stderr, "  1) all - workers, bff, web")
-	fmt.Fprintln(rc.Stderr, "  2) functions")
-	fmt.Fprintln(rc.Stderr, "  3) bff")
-	fmt.Fprintln(rc.Stderr, "  4) web")
-	fmt.Fprint(rc.Stderr, "Choice [1]: ")
-	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
-	switch strings.TrimSpace(line) {
-	case "2", "functions", "workers":
-		return []string{"functions"}
-	case "3", "bff":
-		return []string{"bff"}
-	case "4", "web":
-		return []string{"web"}
-	default:
-		return []string{"all"}
-	}
+	return promptMenu(rc, "What would you like to publish?", "all - bff, web", "bff", "web")
 }
 
 func workspaceReleaseCommand(ctx context.Context, rc *RunContext, args []string) int {
@@ -509,16 +493,16 @@ Usage:
 Commands:
   check logging   Validate the logging backends
   check state     Report Azure resource provisioning state
-  backup verify   Verify Cosmos/PostgreSQL/Key Vault/Blob backup and soft-delete settings
+  backup verify   Verify Cosmos/Key Vault/Blob backup and soft-delete settings
   cost            Report Azure cost by environment/resource/meter (--days N --format text|json|markdown)
   clear-cache     Remove provision/publish caches (all|provision|publish)
   generate-env    Generate .env from .env.example
   validate        Compile/lint/format Bicep or probe resources/telemetry (bicep|resources|telemetry)
   teardown        Delete the environment resource group (--purge-vault, --shared)
-  publish         Publish artifacts (all|functions|bff|web)
+  publish         Publish artifacts (all|bff|web)
   workspace-release publish  Create tags and GitHub Releases after merge
   workspace-release pr-body  Render the release PR description from a commit range
-  seed            Seed Cosmos DB and PostgreSQL with sample data
+  seed            Seed Cosmos DB with synthetic sample data
   owner bootstrap Initialize the explicit initial-owner bootstrap record
   owner status    Inspect recorded owner bootstrap/membership state (read-only)
   owner repair    Guarded repair of missing/inconsistent owner state
@@ -535,12 +519,6 @@ Commands:
 }
 
 type publishAdapter struct{ opts publish.Options }
-
-func (p publishAdapter) Functions(ctx context.Context, ignoreCache bool) int {
-	opts := p.opts
-	opts.IgnoreCache = ignoreCache
-	return publish.PublishFunctions(ctx, opts)
-}
 
 func (p publishAdapter) BFF(ctx context.Context, ignoreCache bool) int {
 	opts := p.opts
@@ -701,7 +679,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	action := fs.String("action", "create", "create or what-if")
 	bicepOnly := fs.Bool("bicep-only", false, "submit Bicep only")
 	deploymentMode := fs.String("deployment-mode", "all", "all or databases")
-	only := fs.String("only", "", "foundation, databases, functions or eventgrid")
+	only := fs.String("only", "", "foundation, databases or functions")
 	ignoreCache := fs.Bool("ignore-cache", false, ignoreCacheUsage)
 	fs.BoolVar(ignoreCache, "no-cache", false, ignoreCacheUsage)
 	fs.BoolVar(ignoreCache, "skip-cache", false, ignoreCacheUsage)
@@ -769,63 +747,51 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 }
 
 func provisionMenu(rc *RunContext) []string {
-	fmt.Fprintln(rc.Stderr, "What would you like to provision?")
-	fmt.Fprintln(rc.Stderr, "  1) all - shared + environment (default)")
-	fmt.Fprintln(rc.Stderr, "  2) shared - shared resource group + budget")
-	fmt.Fprintln(rc.Stderr, "  3) env - environment resource group")
+	return promptMenu(rc, "What would you like to provision?",
+		"all - shared + environment (default)",
+		"shared - shared resource group + budget",
+		"env - environment resource group",
+	)
+}
+
+func promptMenu(rc *RunContext, title string, options ...string) []string {
+	fmt.Fprintln(rc.Stderr, title)
+	for index, option := range options {
+		fmt.Fprintf(rc.Stderr, "  %d) %s\n", index+1, option)
+	}
 	fmt.Fprint(rc.Stderr, "Choice [1]: ")
 	line, _ := bufio.NewReader(rc.Stdin).ReadString('\n')
-	switch strings.TrimSpace(line) {
-	case "2", "shared":
-		return []string{"shared"}
-	case "3", "env":
-		return []string{"env"}
-	default:
-		return []string{"all"}
+	choice := strings.TrimSpace(line)
+	for index, option := range options {
+		if choice == strconv.Itoa(index+1) || choice == strings.Fields(option)[0] {
+			return []string{strings.Fields(option)[0]}
+		}
 	}
+	return []string{strings.Fields(options[0])[0]}
 }
 
 type seedStores struct {
-	cosmos   *seed.CosmosClientStore
-	secrets  seed.SecretStore
-	postgres *seed.PostgresConnection
+	cosmos *seed.CosmosClientStore
 }
 
 func (s *seedStores) close(ctx context.Context) {
-	_ = s.postgres.Close(ctx)
+	_ = ctx
 	s.cosmos.Close()
 }
 
 func openSeedStores(ctx context.Context, rc *RunContext) (*seedStores, int) {
+	_ = ctx
 	cosmos, err := seed.NewCosmosStore(rc.Config.CosmosEndpoint, rc.Config.CosmosDatabase)
 	if err != nil {
 		rc.Logger.Error(err.Error())
 		return nil, 1
 	}
-	vault, err := seed.NewKeyVaultStore(rc.Config.VaultName)
-	if err != nil {
-		cosmos.Close()
-		rc.Logger.Error(err.Error())
-		return nil, 1
-	}
-	dsn, err := vault.Secret(ctx, seed.SecretPostgres)
-	if err != nil {
-		cosmos.Close()
-		rc.Logger.Error("Could not resolve " + seed.SecretPostgres + ": " + err.Error())
-		return nil, 1
-	}
-	pg, err := seed.NewPostgresConnection(ctx, dsn)
-	if err != nil {
-		cosmos.Close()
-		rc.Logger.Error(err.Error())
-		return nil, 1
-	}
-	return &seedStores{cosmos: cosmos, secrets: vault, postgres: pg}, 0
+	return &seedStores{cosmos: cosmos}, 0
 }
 
 func seedCommand(ctx context.Context, rc *RunContext) int {
 	if rc.Logger.DryRun() {
-		rc.Logger.Error("seed does not support --dry-run: it writes to Cosmos DB and PostgreSQL.")
+		rc.Logger.Error("seed does not support --dry-run: it writes to Cosmos DB.")
 		return 2
 	}
 	if err := rc.Config.ValidateBaseName(); err != nil {
@@ -838,8 +804,7 @@ func seedCommand(ctx context.Context, rc *RunContext) int {
 	}
 	defer stores.close(ctx)
 	return seed.Run(ctx, seed.Options{
-		Config: rc.Config, Log: rc.Logger, Secrets: stores.secrets,
-		Cosmos: stores.cosmos, Postgres: stores.postgres,
+		Config: rc.Config, Log: rc.Logger, Cosmos: stores.cosmos,
 	})
 }
 
@@ -854,13 +819,11 @@ func verifySeedCommand(ctx context.Context, rc *RunContext) int {
 	}
 	defer stores.close(ctx)
 	return verifyseed.Run(ctx, verifyseed.Options{
-		Log:           rc.Logger,
-		Cosmos:        stores.cosmos,
-		Postgres:      stores.postgres,
-		MemoryID:      seed.MemoryID,
-		HouseholdID:   seed.HouseholdID,
-		ChronicleIDs:  seed.ChronicleIDs,
-		EmbeddingDims: seed.EmbeddingDims,
+		Log:          rc.Logger,
+		Cosmos:       stores.cosmos,
+		MemoryID:     seed.MemoryID,
+		HouseholdID:  seed.HouseholdID,
+		ChronicleIDs: seed.ChronicleIDs,
 	})
 }
 

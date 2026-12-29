@@ -55,15 +55,17 @@ refreshes the session without replaying the consumed code.
 
 ### Contribute a memory
 
-A contributor can add text, a photo, or a voice note. The flow should make it
-easy to respond to a prompt or share a moment without requiring a long-form
-story. A contributor may use a per-chronicle display alias, such as “Granny” or
-“Gaga.”
+A contributor can add text, a photo, or a voice note. The flow makes it easy to
+share a moment without requiring a long-form story. A contributor may use a
+per-chronicle display alias, such as “Granny” or “Gaga.”
 
 The owner supplies a canonical name and relationship context when inviting a
 contributor. The contributor chooses the display alias used for their
-chronicle-specific contributions. The Prompter's responses are text; memories
-may be submitted as text, photos, or voice notes.
+chronicle-specific contributions. Memories may be submitted as text, photos, or
+voice notes; optional transcripts are explicit records rather than automatic AI
+transcription. Contributors who want writing help can connect their own AI
+tool through "Connect AI" (delegated API/MCP access); MemoryWell does not run an
+internal chat or prompt scheduler.
 
 ### Capture a memory
 
@@ -72,9 +74,8 @@ chronicle and the contributor's current alias are shown as context chips,
 the memory text is the primary field, and an optional starting idea can fill
 an empty editor. Tags and the privacy toggle (private hides from Observers and
 other contributors, while Owners can still see it for care) live in optional
-details. Display alias and prompt cadence live in accessible contributor
-preferences; cadence stays per-contributor/per-chronicle and is not altered by
-saving a memory.
+details. Display alias lives in accessible contributor preferences and is not
+altered by saving a memory.
 
 Validation is field-specific, double submits are blocked while saving, failures
 keep the text and alias for retry, and a confirmed save clears only the memory
@@ -84,11 +85,10 @@ keyed by authenticated identity, household and chronicle, restored when you
 return, and cleared after a confirmed save, sign-out, revocation or session
 loss.
 
-Prompts help contributors who are unsure what to write. Cadence is selected per
-chronicle and contributor: none, special occasions, monthly, or weekly. A
-contributor can still respond to a relevant follow-up about their own
-submission. The intended conversation pattern is a single prompt and response,
-with follow-up questions for useful missing detail.
+There is no internal prompt cadence or AI chat. Contributors write directly on
+the capture surface or use their own external AI tool through the explicitly
+consented "Connect AI" integration, then review and save the resulting memory
+themselves.
 
 ### Review and curate
 
@@ -99,12 +99,11 @@ with a busy state until the server confirms the change, then the card is
 removed. If a request fails, the exact prior queue state is restored and a
 friendly error is announced, allowing a safe retry without optimistic state.
 Review cards lead with the contributor, a human-language reason and the pending
-state; the technical duplicate confidence score stays in a collapsed details
-disclosure. Potential duplicates show an authorized candidate memory beside the
-current memory when the flag includes candidate details; otherwise an explicit
-"match details unavailable" panel explains that no match is assumed. Approve
-(keep), Edit reason, Dismiss flag and Hide memory have distinct labels and a
-short consequence guide. Hide and dismiss are confirmed with different
+state. Flags come from explicit human reports or alias conflicts; legacy flags
+may still show candidate context when present, otherwise an explicit "match
+details unavailable" panel explains that no match is assumed. Approve (keep),
+Edit reason, Dismiss flag and Hide memory have distinct labels and a short
+consequence guide. Hide and dismiss are confirmed with different
 consequences and styling: Hide memory is destructive and removes the memory
 from family views, while Dismiss flag only closes the flag and leaves the
 memory visible. Alias changes
@@ -112,27 +111,16 @@ requested by a contributor are validated and either applied atomically or
 presented for owner review; rejecting an alias request confirms the
 contributor keeps their current alias.
 
-### Talk with Prompter
+### Connect AI integrations
 
-Prompter is presented as a gentle storytelling companion for the active
-child's chronicle. The conversation uses distinct, sender-labelled bubbles
-with timestamps and helpful starters that fill the composer without sending
-automatically. Delivered scheduled check-ins come from the persisted prompt
-endpoint instead of a static greeting. When the contributor's loaded cadence
-preference is paused (`none`), proactive starters and scheduled check-in
-prompts are suppressed, while own-submission follow-ups remain available.
-Sending requires an active chronicle and session membership contributor id; the
-composer never substitutes `default`/`anonymous` identifiers.
-
-The multiline composer supports Enter to send and Shift+Enter for a new line,
-stays reachable above the fixed mobile navigation, and preserves the user's
-message and a retry action when a send fails without duplicating the user's
-history. Each reply retains the returned `followupPromptId` so the next turn
-explicitly associates with that displayed follow-up prompt. A reply with a
-confirmed `savedMemoryId` shows saved feedback; an
-unsaved reply offers "Save as memory" using the shared capture save flow,
-confirms only after persistence succeeds, and blocks duplicate saves while
-pending or saved. Saving a reply never pretends a reply was persisted.
+"Connect AI" (`apps/web-integrations`) explains that MemoryWell does not run AI
+and lets a contributor review integration status, create an explicit
+chronicle-scoped grant for contributor scopes (`memory.read`, `memory.write`,
+`media.read`, `media.write`, `transcript.write`) and revoke it immediately.
+The UI shows no provider API keys and never requests admin/delete scopes.
+External harnesses connect through `/api/v1` or `/api/mcp` with Entra External
+ID delegated tokens; mutations require explicit confirmation. UI states cover
+ready, active integration, loading/error and light/dark themes.
 
 ### Revisit the chronicle
 
@@ -160,8 +148,8 @@ explain that distinction.
 
 Capture Memory remains the primary action where the role and available data
 allow it; household/chronicle creation and review stay discoverable for Owners,
-and contributors get one contextual Prompter entry in recent moments instead of
-repeated card actions. Owners change memory visibility through an accessible
+and contributors can reach "Connect AI" from navigation/contributor integration
+management instead of repeated card actions. Owners change memory visibility through an accessible
 contextual "Memory actions" menu with explicit Shared/Private wording and a
 reversible action; Observers remain read-only and privacy filtering is unchanged.
 
@@ -170,7 +158,7 @@ reversible action; Observers remain read-only and privacy filtering is unchanged
 Administration is organized into responsive, keyboard-accessible tabs for
 Households, Chronicles, Contributors and Invitations, with the active household
 selector kept in the page header. Rows show contributor/household initials,
-readable relationship, role, cadence and invitation status labels with
+readable relationship, role and invitation status labels with
 localized expiry dates. Create and edit actions remain available per section
 for Owners only. Revoking a pending invitation uses a distinct destructive
 action and confirmation dialog; canceling leaves the invitation untouched.
@@ -179,8 +167,8 @@ action and confirmation dialog; canceling leaves the invitation untouched.
 
 - Keep invitations and contribution flows approachable for non-technical
   relatives.
-- Preserve the contributor's voice and context; use prompts as gentle help,
-  not pressure.
+- Preserve the contributor's voice and context; optional external AI help is
+  contributor-controlled, never pressure or an internal dependency.
 - Make ownership, access scope, aliases, and review decisions understandable.
 - Treat the chronicle as a durable family keepsake, not a general social feed.
 
@@ -192,9 +180,10 @@ Onboarding is server-authoritative and role-aware:
   one-time setup capability) see a guided household setup with ordered steps,
   a single household-name form and a clear explanation of what comes next.
   They cannot open navigation until setup succeeds.
-- Authenticated accounts without a household see the awaiting-invitation
-  guidance, where to get an invite code, a link to claim an invitation and a
-  sign-out option. They never receive household-creation actions.
+- Authentication uses Entra External ID browser OIDC/PKCE sign-in; signed-in
+  accounts without a household see the awaiting-invitation guidance, where to
+  get an invite code, a link to claim an invitation and a sign-out option. They
+  never receive household-creation actions.
 - Session lookup failures show a distinct retryable state with retry-session
   and sign-in-again options rather than an empty or unauthorized state.
 - A signed-in dashboard with no returned household is a separate empty state
@@ -224,7 +213,7 @@ primitives so families see clear next steps instead of blank panels:
   focus and responsive/dark-mode styling. A failed household recent-activity
   request renders a retryable error in the activity area instead of the
   legitimate "No memories yet" empty state, and dashboard create/review actions
-  stay limited to permitted roles (Capture Memory/Prompter require contribution
+  stay limited to permitted roles (Capture Memory requires contribution
   access; household/chronicle creation and review require an Owner).
 
 For the original concept and early ideas, see

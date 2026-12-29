@@ -71,12 +71,6 @@ func classificationTags(baseName string, environment EnvironmentType) object => 
 }
 
 @export()
-type SecretKeys = {
-  @description('Key used for Postgres connection string')
-  postgres: string
-}
-
-@export()
 type GlobalInputs = {
   @description('Cosmos Account Name')
   cosmosAccountName: string
@@ -89,13 +83,8 @@ type GlobalInputs = {
   baseName: string
   @description('The environment name.')
   environment: EnvironmentType
-  @description('Client IP for Postgres access.')
-  postgresClientIp: string
   @description('Cosmos database name.')
   cosmosDatabase: string
   @description('Object id of a developer principal granted Cosmos data-plane access for local tooling. Pass an empty string to skip the grant.')
   developerPrincipalObjectId: string
-
-  @description('Collection of keys used in Key Vault')
-  keys: SecretKeys
 }

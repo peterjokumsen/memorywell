@@ -3,7 +3,6 @@ package seed
 import (
 	"context"
 	"encoding/json"
-	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 )
@@ -58,83 +57,4 @@ func (s *CosmosClientStore) ReadAll(ctx context.Context, containerName string) (
 		}
 	}
 	return docs, nil
-}
-
-// Columns returns the documents table's (name, data type) pairs.
-func (s *PostgresConnection) Columns(ctx context.Context) ([][2]string, error) {
-	rows, err := s.conn.Query(ctx,
-		"SELECT column_name, data_type FROM information_schema.columns "+
-			"WHERE table_name = 'documents' ORDER BY ordinal_position")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var columns [][2]string
-	for rows.Next() {
-		var name, dataType string
-		if err := rows.Scan(&name, &dataType); err != nil {
-			return nil, err
-		}
-		columns = append(columns, [2]string{name, dataType})
-	}
-	return columns, rows.Err()
-}
-
-// EmbeddingUDT returns the user-defined type name for the embedding column.
-func (s *PostgresConnection) EmbeddingUDT(ctx context.Context) (string, error) {
-	var udt string
-	err := s.conn.QueryRow(ctx,
-		"SELECT udt_name FROM information_schema.columns "+
-			"WHERE table_name = 'documents' AND column_name = 'embedding'").Scan(&udt)
-	return udt, err
-}
-
-// Extensions lists installed PostgreSQL extensions.
-func (s *PostgresConnection) Extensions(ctx context.Context) ([]string, error) {
-	rows, err := s.conn.Query(ctx, "SELECT extname FROM pg_extension")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	return names, rows.Err()
-}
-
-// DocumentRow returns the first mirrored documents row.
-func (s *PostgresConnection) DocumentRow(ctx context.Context) (string, string, string, time.Time, bool, error) {
-	var (
-		id          string
-		chronicleID *string
-		contributor *string
-		createdAt   *time.Time
-	)
-	err := s.conn.QueryRow(ctx,
-		`SELECT id, "chronicleId", "contributorId", "createdAt" FROM documents LIMIT 1`,
-	).Scan(&id, &chronicleID, &contributor, &createdAt)
-	if err != nil {
-		if err.Error() == "no rows in result set" {
-			return "", "", "", time.Time{}, false, nil
-		}
-		return "", "", "", time.Time{}, false, err
-	}
-	var created time.Time
-	if createdAt != nil {
-		created = *createdAt
-	}
-	chronicle := ""
-	if chronicleID != nil {
-		chronicle = *chronicleID
-	}
-	contributorID := ""
-	if contributor != nil {
-		contributorID = *contributor
-	}
-	return id, chronicle, contributorID, created, true, nil
 }

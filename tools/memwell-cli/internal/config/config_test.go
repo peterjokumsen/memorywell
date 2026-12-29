@@ -56,7 +56,6 @@ func TestFromEnvDerivesNames(t *testing.T) {
 				SharedRGName:      "rg-memwell-shared",
 				VaultName:         "kv-memwell-dev",
 				CosmosAccountName: "cosmos-memwell-dev",
-				FunctionAppName:   "func-memwell-dev",
 				CosmosEndpoint:    "https://cosmos-memwell-dev.documents.azure.com:443/",
 			},
 		},
@@ -86,7 +85,6 @@ func TestFromEnvDerivesNames(t *testing.T) {
 				{"SharedRGName", got.SharedRGName, tt.want.SharedRGName},
 				{"VaultName", got.VaultName, tt.want.VaultName},
 				{"CosmosAccountName", got.CosmosAccountName, tt.want.CosmosAccountName},
-				{"FunctionAppName", got.FunctionAppName, tt.want.FunctionAppName},
 				{"CosmosEndpoint", got.CosmosEndpoint, tt.want.CosmosEndpoint},
 			}
 			for _, check := range checks {
@@ -96,9 +94,6 @@ func TestFromEnvDerivesNames(t *testing.T) {
 			}
 			if got.CosmosDatabase != DefaultCosmosDatabase {
 				t.Errorf("CosmosDatabase = %q", got.CosmosDatabase)
-			}
-			if got.PostgresConnectionStringKey != PostgresConnectionStringKey {
-				t.Errorf("PostgresConnectionStringKey = %q", got.PostgresConnectionStringKey)
 			}
 		})
 	}
@@ -175,30 +170,6 @@ func TestRuntimeRegistryConfigurationIsRetired(t *testing.T) {
 		if strings.Contains(env, unwanted) {
 			t.Fatalf("derived env must not carry runtime registry configuration %q: %s", unwanted, env)
 		}
-	}
-}
-
-func TestEnablePostgresDefaultsFalseAndExports(t *testing.T) {
-	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
-	if cfg.EnablePostgres {
-		t.Fatal("EnablePostgres default = true, want false")
-	}
-	if env := strings.Join(cfg.DerivedEnv(), "\n"); !strings.Contains(env, "ENABLE_POSTGRES=false") {
-		t.Fatalf("derived env missing ENABLE_POSTGRES=false:\n%s", env)
-	}
-	enabled := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev", "ENABLE_POSTGRES": "true"})
-	if !enabled.EnablePostgres {
-		t.Fatal("ENABLE_POSTGRES=true was not parsed")
-	}
-	if env := strings.Join(enabled.DerivedEnv(), "\n"); !strings.Contains(env, "ENABLE_POSTGRES=true") {
-		t.Fatalf("derived env missing ENABLE_POSTGRES=true:\n%s", env)
-	}
-}
-
-func TestPostgresServerName(t *testing.T) {
-	cfg := FromEnv("/repo", map[string]string{"BASE_NAME": "mw", "ENVIRONMENT": "dev"})
-	if got := cfg.PostgresServerName(); got != "pg-mw-dev" {
-		t.Fatalf("PostgresServerName = %q", got)
 	}
 }
 

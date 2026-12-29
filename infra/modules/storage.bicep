@@ -13,19 +13,6 @@ param derivedColdAfterDays int = 180
 @minValue(1)
 param tempUploadsRetentionDays int = 7
 
-// Direct Event Grid -> Storage Queue delivery queues. Keep names identical to
-// infra/modules/eventgrid.bicep and backends/workers queue triggers.
-var messagingQueues = [
-  'cadence'
-  'transcription'
-  'memory-writer'
-  'memory-digest'
-  'guardian-review'
-  'owner-review'
-  'alias-requested'
-  'alias-updated'
-]
-var poisonQueues = [for queueName in messagingQueues: '${queueName}-poison']
 var storageBlobDataContributorRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 
 resource sa 'Microsoft.Storage/storageAccounts@2023-01-01' = {
@@ -71,47 +58,7 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-01-01'
       enabled: true
       days: softDeleteRetentionDays
     }
-    cors: {
-      corsRules: [
-        {
-          allowedOrigins: ['*']
-          allowedMethods: ['GET', 'HEAD', 'OPTIONS']
-          allowedHeaders: ['*']
-          exposedHeaders: ['*']
-          maxAgeInSeconds: 3600
-        }
-      ]
-    }
   }
-}
-
-resource queueService 'Microsoft.Storage/storageAccounts/queueServices@2023-01-01' = {
-  parent: sa
-  name: 'default'
-}
-
-resource messagingQueueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' = [
-  for queueName in messagingQueues: {
-    parent: queueService
-    name: queueName
-  }
-]
-
-resource poisonQueueResources 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-01-01' = [
-  for queueName in poisonQueues: {
-    parent: queueService
-    name: queueName
-  }
-]
-
-resource dlqContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
-  parent: blobService
-  name: 'eventgrid-dlq'
-}
-
-resource deploymentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
-  parent: blobService
-  name: toLower('app-package-func-${inputs.global.baseName}-${inputs.global.environment}')
 }
 
 resource bffDeploymentContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-01-01' = {
@@ -210,12 +157,7 @@ resource deploymentBlobDataContributor 'Microsoft.Authorization/roleAssignments@
 
 output storageAccountId string = sa.id
 output storageAccountName string = sa.name
-output dlqContainerName string = dlqContainer.name
-output deploymentContainerName string = deploymentContainer.name
 output bffDeploymentContainerName string = bffDeploymentContainer.name
 output mediaDerivedContainerName string = mediaDerivedContainer.name
 output temporaryUploadsContainerName string = temporaryUploadsContainer.name
-output messagingQueueNames array = messagingQueues
-output poisonQueueNames array = poisonQueues
-output messagingQueueNamesCsv string = join(messagingQueues, ',')
 output staticWebsiteEndpoint string = sa.properties.primaryEndpoints.web

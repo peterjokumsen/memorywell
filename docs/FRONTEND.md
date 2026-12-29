@@ -24,11 +24,11 @@ esbuild application builder and runtime `federation.manifest.json`.
 - **`apps/web-dashboard`** _(Remote, port 4201)_ — Family chronicle hub with a
   responsive chronicle-first grid, recent household moments (content-first with
   readable dates), primary Capture Memory action for contributors, role-gated
-  create/review/Prompter entries, and shared loading/empty/error states.
+  create/review entries, and shared loading/empty/error states.
 - **`apps/web-timeline`** _(Remote, port 4202)_ — Chronicle timeline & filters.
-- **`apps/web-capture`** _(Remote, port 4203)_ — Memory capture & alias/cadence picker.
-- **`apps/web-chat`** _(Remote, port 4204)_ — Prompter chat UI.
-- **`apps/web-review`** _(Remote, port 4205)_ — Owner & Guardian review queue.
+- **`apps/web-capture`** _(Remote, port 4203)_ — Memory capture & alias picker (no cadence/AI controls).
+- **`apps/web-integrations`** _(Remote, port 4204)_ — "Connect AI" delegated integration/consent management.
+- **`apps/web-review`** _(Remote, port 4205)_ — Owner & human review queue.
 - **`apps/web-admin`** _(Remote, port 4206)_ — Circle management & administration.
 - **`apps/web-admin-invite-claim`** _(Remote, port 4207)_ — Invite claim flow.
 
@@ -36,8 +36,8 @@ esbuild application builder and runtime `federation.manifest.json`.
 
 - **Framework-agnostic (Angular web + future React Native mobile):**
   - `libs/ts-lib-api-types` (`@memorywell/ts-lib-api-types`) — OpenAPI-generated types.
-  - `libs/ts-lib-domain` (`@memorywell/ts-lib-domain`) — Domain models, permissions, cadence/alias helpers.
-  - `libs/ts-lib-api-client` (`@memorywell/ts-lib-api-client`) — Typed `fetch`-based BFF client.
+  - `libs/ts-lib-domain` (`@memorywell/ts-lib-domain`) — Domain models, permissions and alias helpers.
+  - `libs/ts-lib-api-client` (`@memorywell/ts-lib-api-client`) — Typed `fetch`-based BFF client with configurable runtime API base URL for direct bearer-auth calls.
 - **Angular-only:**
   - `libs/web-lib-auth` (`@memorywell/web-lib-auth`) — Signals-based singleton auth & session context. `AuthService.loadSession` consumes the BFF `GET /api/session` contract (status, user display identity, per-household memberships, setup capability) and never derives roles from `/.auth/me` claims or client overrides. Refreshes fail closed: the old principal, memberships and household context clear as loading starts, roles resolve only in the `ready` state, sequenced responses ignore stale/out-of-order results, and sign-out invalidates in-flight loads. The active household membership determines `currentRole`; household switches reset chronicle state and stale selections clear on refresh. Signed-out, unassigned, setup-required, locked-recipient and session-error states are distinct. The web-shell `mw-session-gate` renders minimal onboarding for unassigned/setup-required/error sessions and fail-closed loading/checking states for protected routes; initial-owner setup collects only the household name and refreshes the session. The shell re-evaluates already-mounted protected routes whenever validated session/role or household context changes: loading, sign-out or downgrade removes protected outlet content immediately, redirects unauthorized admin/review routes to dashboard, and remounts route content on context changes so stale in-flight data cannot reappear, while preserving public landing/invite and locked-recipient flows. Invite claim refreshes the session and requires the exact claimed household membership before selecting the household and continuing to the dashboard; if the refresh fails or the membership is not yet present, the public invite route stays mounted with minimal claimant-scoped pending confirmation state (no raw invite token) and offers a session-only retry without replaying the invite, clearing on success or account change. E2E/unit fixtures use mocked `/api/session` membership responses.
   - `libs/web-lib-ui` (`@memorywell/web-lib-ui`) — Angular Material + SCSS theme tokens and UI primitives.
@@ -141,7 +141,7 @@ All primitives are standalone components exported from
   optional contextual owner privacy menu preserving explicit visibility state.
 - `mw-chronicle-card` — scrapbook-style chronicle card with authorized cover
   image or initials fallback, name, age, memory count, localized last activity
-  and timeline/Prompter actions.
+  and a timeline action.
 - `mw-contributor-avatar` — deterministic initials avatar with sm/md/lg sizes.
 - `mw-status-badge` — neutral/info/success/warning/error status pill.
 - `mw-status-banner` — info/success/error feedback banner (`role="status"` for

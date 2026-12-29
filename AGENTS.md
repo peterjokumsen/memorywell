@@ -126,13 +126,12 @@ without its conversation history.
 ## Stack & Layout
 
 - **Stack:** Nx 24 monorepo (`pnpm` 12.21, Node 24), Angular 22 Native
-  Federation MFEs, Python 3.11 Azure Functions v2 (`backends/bff`,
-  `backends/workers`), shared Python Core package (`backends/core`) managed as
-  a locked `uv` workspace with Ruff/Pyright/pytest/pytest-cov, Bicep
-  (`infra/`), Go 1.27 automation CLI (`tools/memwell-cli`), and Python CI CLI
-  (`tools/ci-cli`).
+  Federation MFEs, Python 3.11 Azure Functions v2 single API (`backends/bff`),
+  shared Python Core package (`backends/core`) managed as a locked `uv`
+  workspace with Ruff/Pyright/pytest/pytest-cov, Bicep (`infra/`), Go 1.27
+  automation CLI (`tools/memwell-cli`), and Python CI CLI (`tools/ci-cli`).
 - **Layout:** `apps/web-shell`, `apps/web-*`, `libs/*`, `backends/bff`,
-  `backends/workers`, `backends/core`, `tools/*`, `infra/`,
+  `backends/core`, `skills/memorywell-contributor`, `tools/*`, `infra/`,
   `scripts/` (Cosmos emulator launcher), `bruno/`. See `docs/ARCHITECTURE.md`
   for details, `docs/CI_REPORTING.md` for structured CI reports/report
   contract/baseline, `docs/SONAR.md` for PR analysis and the standalone main
@@ -221,7 +220,7 @@ changed functions during implementation, not only after a Sonar failure.
 ## Commands
 
 - **Install:** `pnpm install` and `(cd backends && uv sync --frozen --all-packages --all-groups)`
-- **Python backends:** `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-workers,backends-core"`
+- **Python backends:** `pnpm exec nx run-many -t lint build format:check test:coverage -p "backends-bff,backends-core"`
   (individual targets: `lint`, `typecheck`, `build`, `package`, `format:check`,
   `format`, `test`, `test:coverage`). Non-mutating formatting check is cached;
   use `pnpm exec nx run <project>:format` to write. Details in

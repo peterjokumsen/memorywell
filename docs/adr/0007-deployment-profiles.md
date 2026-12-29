@@ -5,6 +5,8 @@
 - Date: 2026-12-24
 - Coordinates: #141, #341, #366, #384, #393, #240/#88, #239, #347
 
+- Amended by ADR 0008: optional PostgreSQL/Workers/DLQ details below are historical; the BYOAI target uses the single BFF and Cosmos-only data while preserving deployment profiles.
+
 ## Context
 
 The previous template created a VNet, three delegated/private subnets and a

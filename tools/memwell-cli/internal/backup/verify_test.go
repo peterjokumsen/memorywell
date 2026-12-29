@@ -17,7 +17,7 @@ func newOptions(t *testing.T, handler func(az.Command) az.Result) (Options, *byt
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	root := t.TempDir()
 	cfg := config.FromEnv(root, map[string]string{
-		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub", "ENABLE_POSTGRES": "true",
+		"BASE_NAME": "mw", "ENVIRONMENT": "dev", "SUBSCRIPTION_ID": "sub",
 	})
 	return Options{Config: cfg, Log: logger, Az: &az.Fake{Handler: handler}}, buf
 }
@@ -39,26 +39,10 @@ func healthyHandler(cmd az.Command) az.Result {
 		return az.Result{Stdout: "cosmos-mw-dev\n"}
 	case strings.Contains(joined, "keyvault show"):
 		return az.Result{Stdout: `{"softDelete":true,"purgeProtection":true}`}
-	case strings.Contains(joined, "flexible-server show") && strings.Contains(joined, "backup"):
-		return az.Result{Stdout: `{"backupRetentionDays":7}`}
-	case strings.Contains(joined, "flexible-server show"):
-		return az.Result{Stdout: "pg-mw-dev\n"}
 	case strings.Contains(joined, "blob-service-properties show"):
 		return az.Result{Stdout: `{"versioning":true,"delete":{"enabled":true,"days":30},"containerDelete":{"enabled":true,"days":30}}`}
 	}
 	return az.Result{}
-}
-
-func TestRunVerifySkipsDisabledPostgres(t *testing.T) {
-	opts, buf := newOptions(t, healthyHandler)
-	opts.Config.EnablePostgres = false
-	writeStorageOutputs(t, opts)
-	if code := RunVerify(context.Background(), opts); code != 0 {
-		t.Fatalf("code = %d\n%s", code, buf.String())
-	}
-	if !strings.Contains(buf.String(), "PostgreSQL backup: skipped (ENABLE_POSTGRES=false).") {
-		t.Fatalf("output = %q", buf.String())
-	}
 }
 
 func TestRunVerifyPasses(t *testing.T) {
@@ -70,7 +54,6 @@ func TestRunVerifyPasses(t *testing.T) {
 	for _, want := range []string{
 		"Cosmos backup: Continuous (Continuous7Days).",
 		"Key Vault protection: soft delete enabled",
-		"PostgreSQL backup: 7 day retention.",
 		"Storage protection: versioning + soft delete",
 		"Backup verification passed.",
 	} {
@@ -108,9 +91,8 @@ func TestRunVerifySkipsUnprovisionedResources(t *testing.T) {
 	for _, want := range []string{
 		"Cosmos backup: skipped",
 		"Key Vault protection: skipped",
-		"PostgreSQL backup: skipped",
 		"Storage protection: skipped",
-		"Skipped (not yet provisioned): 4",
+		"Skipped (not yet provisioned): 3",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
@@ -180,16 +162,7 @@ func TestRunVerifyFailsUnsafeSettings(t *testing.T) {
 			},
 			want: "purge protection must be enabled in prod",
 		},
-		{
-			name: "postgres retention too short",
-			handler: func(cmd az.Command) az.Result {
-				if strings.Contains(strings.Join(cmd.Args, " "), "flexible-server show") && strings.Contains(strings.Join(cmd.Args, " "), "backup") {
-					return az.Result{Stdout: `{"backupRetentionDays":1}`}
-				}
-				return healthyHandler(cmd)
-			},
-			want: "below the 7-day minimum",
-		},
+
 		{
 			name: "storage versioning disabled",
 			handler: func(cmd az.Command) az.Result {
@@ -225,22 +198,5 @@ func TestRunVerifyFailsUnsafeSettings(t *testing.T) {
 				t.Fatalf("output missing %q:\n%s", tt.want, buf.String())
 			}
 		})
-	}
-}
-
-func TestRunVerifyPostgresReadFailure(t *testing.T) {
-	opts, buf := newOptions(t, func(cmd az.Command) az.Result {
-		joined := strings.Join(cmd.Args, " ")
-		if strings.Contains(joined, "flexible-server show") && strings.Contains(joined, "backup") {
-			return az.Result{ExitCode: 1}
-		}
-		return healthyHandler(cmd)
-	})
-	writeStorageOutputs(t, opts)
-	if code := RunVerify(context.Background(), opts); code != 1 {
-		t.Fatalf("code = %d", code)
-	}
-	if !strings.Contains(buf.String(), "could not read backup configuration") {
-		t.Fatalf("output = %q", buf.String())
 	}
 }

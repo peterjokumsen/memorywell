@@ -354,7 +354,7 @@ func TestClearCacheCommand(t *testing.T) {
 func TestGenerateEnvCommand(t *testing.T) {
 	rc, _, _ := newRunContext(t)
 	example := "BASE_NAME=memwell\nENVIRONMENT=dev\nLOCATION=westeurope\n" +
-		"SUBSCRIPTION_ID=\nENABLE_POSTGRES=false\nPOSTGRES_ADMIN_PASSWORD=\nDEVELOPER_OBJECT_ID=\n"
+		"SUBSCRIPTION_ID=\nDEVELOPER_OBJECT_ID=\n"
 	if err := os.WriteFile(filepath.Join(rc.Config.Root, ".env.example"), []byte(example), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -534,8 +534,8 @@ func TestProvisionCommandDryRun(t *testing.T) {
 
 func TestPublishMenu(t *testing.T) {
 	tests := map[string]string{
-		"1\n": "all", "2\n": "functions", "3\n": "bff", "4\n": "web",
-		"\n": "all", "workers\n": "functions", "bogus\n": "all",
+		"1\n": "all", "2\n": "bff", "3\n": "web",
+		"\n": "all", "bff\n": "bff", "web\n": "web", "bogus\n": "all",
 	}
 	for input, want := range tests {
 		rc, _, _ := newRunContext(t)

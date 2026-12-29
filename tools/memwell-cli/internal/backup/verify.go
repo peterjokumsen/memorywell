@@ -41,10 +41,6 @@ type keyVaultProtection struct {
 	PurgeProtection bool `json:"purgeProtection"`
 }
 
-type postgresBackup struct {
-	BackupRetentionDays int `json:"backupRetentionDays"`
-}
-
 type blobProtection struct {
 	Versioning bool `json:"versioning"`
 	Delete     *struct {
@@ -73,7 +69,6 @@ func RunVerify(ctx context.Context, opts Options) int {
 	}
 	check(func() (bool, bool) { return verifyCosmos(ctx, opts) })
 	check(func() (bool, bool) { return verifyKeyVault(ctx, opts) })
-	check(func() (bool, bool) { return verifyPostgres(ctx, opts) })
 	check(func() (bool, bool) { return verifyStorage(ctx, opts) })
 
 	opts.Log.Step("Summary")
@@ -155,37 +150,6 @@ func verifyKeyVault(ctx context.Context, opts Options) (skip bool, fail bool) {
 		return false, true
 	}
 	opts.Log.Success(fmt.Sprintf("Key Vault protection: soft delete enabled, purge protection=%t.", protection.PurgeProtection))
-	return false, false
-}
-
-func verifyPostgres(ctx context.Context, opts Options) (skip bool, fail bool) {
-	if !opts.Config.EnablePostgres {
-		opts.Log.Info("PostgreSQL backup: skipped (ENABLE_POSTGRES=false).")
-		return true, false
-	}
-	show := opts.Az.Capture(ctx, az.AZ("postgres", "flexible-server", "show",
-		flagName, opts.Config.PostgresServerName(), flagResourceGroup, opts.Config.RGName), false)
-	if show.ExitCode != 0 {
-		opts.Log.Info("PostgreSQL backup: skipped (server not provisioned yet).")
-		return true, false
-	}
-	result := opts.Az.Capture(ctx, az.AZ("postgres", "flexible-server", "show",
-		flagName, opts.Config.PostgresServerName(), flagResourceGroup, opts.Config.RGName,
-		flagQuery, "backup", "-o", "json"), false)
-	if result.ExitCode != 0 {
-		opts.Log.Error("PostgreSQL backup: could not read backup configuration.")
-		return false, true
-	}
-	var backup postgresBackup
-	if err := json.Unmarshal([]byte(result.Stdout), &backup); err != nil {
-		opts.Log.Error("PostgreSQL backup: could not parse backup configuration.")
-		return false, true
-	}
-	if backup.BackupRetentionDays < 7 {
-		opts.Log.Error(fmt.Sprintf("PostgreSQL backup: retention %d day(s) is below the 7-day minimum.", backup.BackupRetentionDays))
-		return false, true
-	}
-	opts.Log.Success(fmt.Sprintf("PostgreSQL backup: %d day retention.", backup.BackupRetentionDays))
 	return false, false
 }
 

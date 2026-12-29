@@ -4,7 +4,6 @@ package generateenv
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -19,14 +18,11 @@ import (
 
 // RequiredKeys must exist in .env.example.
 var RequiredKeys = []string{
-	"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID",
-	"ENABLE_POSTGRES", "POSTGRES_ADMIN_PASSWORD", "DEVELOPER_OBJECT_ID",
+	"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID", "DEVELOPER_OBJECT_ID",
 }
 
 var baseNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 var locationPattern = regexp.MustCompile(`^[a-z0-9]+$`)
-
-const passwordAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
 // Options are the dependencies for one run.
 type Options struct {
@@ -51,7 +47,6 @@ type resolvedValues struct {
 	environment    string
 	location       string
 	subscriptionID string
-	password       string
 	developerOID   string
 }
 
@@ -87,11 +82,6 @@ func Run(ctx context.Context, opts Options, params Params) int {
 		return 1
 	}
 	values.subscriptionID = subscriptionID
-	password, ok := generateLoggedPassword(opts)
-	if !ok {
-		return 1
-	}
-	values.password = password
 	values.developerOID = resolveDeveloperOID(ctx, opts)
 	if code := writeDotEnv(opts, root, targetPath, example, values); code != 0 {
 		return code
@@ -159,17 +149,6 @@ func resolveSubscription(ctx context.Context, opts Options) (string, bool) {
 	return subscriptionID, true
 }
 
-func generateLoggedPassword(opts Options) (string, bool) {
-	opts.Log.Step("Generating Postgres admin password...")
-	password, err := generatePassword(32)
-	if err != nil {
-		opts.Log.Error("Password generation failed: " + err.Error())
-		return "", false
-	}
-	opts.Log.Success("  Generated 32-character password (not shown).")
-	return password, true
-}
-
 func resolveDeveloperOID(ctx context.Context, opts Options) string {
 	opts.Log.Step("Resolving signed-in user for Cosmos data-plane access...")
 	oid := ""
@@ -196,12 +175,11 @@ func writeDotEnv(opts Options, root, target, example string, values resolvedValu
 		opts.Log.Warn("  Backed up existing .env to " + backup)
 	}
 	lines := buildLines(example, map[string]string{
-		"BASE_NAME":               values.baseName,
-		"ENVIRONMENT":             values.environment,
-		"LOCATION":                values.location,
-		"SUBSCRIPTION_ID":         values.subscriptionID,
-		"POSTGRES_ADMIN_PASSWORD": values.password,
-		"DEVELOPER_OBJECT_ID":     values.developerOID,
+		"BASE_NAME":           values.baseName,
+		"ENVIRONMENT":         values.environment,
+		"LOCATION":            values.location,
+		"SUBSCRIPTION_ID":     values.subscriptionID,
+		"DEVELOPER_OBJECT_ID": values.developerOID,
 	})
 	if err := config.WriteFileAtomic(target, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		opts.Log.Error("Could not write .env: " + err.Error())
@@ -216,7 +194,6 @@ func reportCreated(opts Options, values resolvedValues) {
 	opts.Log.Info("  ENVIRONMENT=" + values.environment)
 	opts.Log.Info("  LOCATION=" + values.location)
 	opts.Log.Info("  SUBSCRIPTION_ID=" + values.subscriptionID)
-	opts.Log.Info("  POSTGRES_ADMIN_PASSWORD=<generated>")
 	if values.developerOID == "" {
 		opts.Log.Info("  DEVELOPER_OBJECT_ID=<empty>")
 	} else {
@@ -258,29 +235,6 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
-}
-
-// generatePassword returns n characters from passwordAlphabet using
-// crypto/rand with rejection sampling to avoid modulo bias.
-func generatePassword(n int) (string, error) {
-	out := make([]byte, 0, n)
-	buffer := make([]byte, n*2)
-	limit := byte(256 - (256 % len(passwordAlphabet)))
-	for len(out) < n {
-		if _, err := rand.Read(buffer); err != nil {
-			return "", err
-		}
-		for _, b := range buffer {
-			if b >= limit {
-				continue
-			}
-			out = append(out, passwordAlphabet[int(b)%len(passwordAlphabet)])
-			if len(out) == n {
-				break
-			}
-		}
-	}
-	return string(out), nil
 }
 
 func backupExisting(root, target string, now func() time.Time) (string, error) {

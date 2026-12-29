@@ -2,22 +2,22 @@
 
 ## Backend instrumentation
 
-`backends/bff` and `backends/workers` all use OpenTelemetry
-with Azure Monitor export when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set,
-OTLP (`OTEL_EXPORTER_OTLP_ENDPOINT`) when configured, or console export when
-`OTEL_CONSOLE_EXPORT=1|true|yes` for local debugging.
+The single `backends/bff` HTTP API uses OpenTelemetry with Azure Monitor export
+when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set, OTLP
+(`OTEL_EXPORTER_OTLP_ENDPOINT`) when configured, or console export when
+`OTEL_CONSOLE_EXPORT=1|true|yes` for local debugging. `backends/workers` and
+its background Function telemetry were retired by [ADR 0008](adr/0008-byoai-cutover.md).
 
-| Service                        | `service.name`         | Traces / metrics / logs                                                 | Notes                                                                                     |
-| ------------------------------ | ---------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| BFF (`backends/bff`)           | `memorywell-bff`       | Functions Worker defaults + HTTP client traces/metrics; structured logs | Same resource/sampling conventions; no duplicate legacy Application Insights registration |
-| Functions (`backends/workers`) | `memorywell-functions` | Functions Worker defaults + HTTP client traces/metrics; structured logs | Same resource/sampling conventions; timer/Storage Queue/Cosmos/Event Grid work correlated |
+| Service              | `service.name`   | Traces / metrics / logs                                                 | Notes                                                                 |
+| -------------------- | ---------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| BFF (`backends/bff`) | `memorywell-bff` | Functions Worker defaults + HTTP client traces/metrics; structured logs | Resource/sampling conventions; no duplicate legacy App Insights setup |
 
 Environment settings from Bicep app settings: `DEPLOYMENT_ENVIRONMENT`,
 `OTEL_SERVICE_NAME`, `OTEL_TRACES_SAMPLER_ARG` (`1.0` dev, `0.25` non-dev),
 `Logging__LogLevel__Default` (`Information` dev, `Warning` non-dev), and
 `Logging__LogLevel__MemoryWell=Information`. Keep warning/error signals visible;
-sampling is head-based and all error/authorization/DLQ alerts remain active even
-when trace volume is sampled.
+sampling is head-based and authorization/failed-write signals remain visible in
+logs/metrics even when trace volume is sampled.
 
 The foundation template provisions the Log Analytics workspace and Application
 Insights component (`ai-<base>-<env>`). Log Analytics retention is 30 days for
@@ -32,12 +32,12 @@ dev and 90 days for non-dev, with a configurable daily ingestion cap
   status, duration; UUID/long-id path segments replaced with `:id`).
 - `@memorywell/web-lib-auth` exports `initBrowserTelemetry(serviceName)` and
   `BrowserTelemetryService`. `web-shell` and the seven active remotes
-  (`web-dashboard`, `web-timeline`, `web-capture`, `web-chat`, `web-review`,
-  `web-admin`, `web-admin-invite-claim`) call it once at bootstrap, recording
-  `app.loaded` and sanitized browser error/unhandled-rejection events. Events
-  queue on `window.__MEMWELL_TELEMETRY__` (bounded) or send to
-  `window.__MEMWELL_TELEMETRY_ENDPOINT__` via `sendBeacon` when configured.
-  Legacy `apps/web`/`apps/web-angular` are untouched.
+  (`web-dashboard`, `web-timeline`, `web-capture`, `web-integrations`,
+  `web-review`, `web-admin`, `web-admin-invite-claim`) call it once at
+  bootstrap, recording `app.loaded` and sanitized browser error/unhandled
+  rejection events. Events queue on `window.__MEMWELL_TELEMETRY__` (bounded) or
+  send to `window.__MEMWELL_TELEMETRY_ENDPOINT__` via `sendBeacon` when
+  configured. Legacy `apps/web`/`apps/web-angular` are untouched.
 - Events never include request/response bodies, prompts, memory text, aliases,
   tokens or user details; sensitive attribute keys are dropped client-side.
 
@@ -46,21 +46,16 @@ dev and 90 days for non-dev, with a configurable daily ingestion cap
 `infra/modules/workbook.bicep` loads `infra/modules/workbook.json` with KQL
 panels (wired in `infra/foundation.bicep`):
 
-1. Guardian flag rate (`memory.flagged` / `POST /api/memories`).
-2. Request failures and p95 latency by role/name.
-3. Dependency failures (HTTP/Cosmos/Storage Queue/Event Grid dependencies).
-4. Function/background errors (`traces` severity >= 3).
-5. Storage Queue depth/Event Grid DLQ signals (`QueueMessageCount` including poison queues and Event Grid dead-letter/delivery-failure metrics).
-6. Failed memory saves and authorization failures (401/403).
+1. Request failures and p95 latency by role/name.
+2. Dependency failures (HTTP/Cosmos/Storage dependencies).
+3. API and function errors (`traces` severity >= 3).
+4. Failed memory saves and authorization failures (401/403).
 
-`infra/eventgrid.bicep` wires `infra/modules/dlqalert.bicep` for two distinct
-signals: `dlq-<base>-<env>` alerts on Storage Queue depth (`QueueMessageCount`
-on the `queueServices/default` scope, which includes poison queues, > 0, 1-hour
-window) and `eventgrid-dlq-<base>-<env>` alerts on Event Grid
-`DeadLetteredCount`/`DeliveryAttemptFailCount` metrics (> 0, 5-minute window). Both are severity 2 unless an optional
-action-group id/notification destination is configured by the owner. Actual
-notification recipients and live alert firing require owner approval and
-validation; no action group is required for Bicep deployment.
+Event Grid/DLQ/queue alerts and the legacy `dlq-<base>-<env>` /
+`eventgrid-dlq-<base>-<env>` signals were removed with the messaging topology.
+Operational alerting now relies on the monitoring/Budget resources plus the
+read-only probes; any owner-requested action group remains an explicit
+owner-approved addition.
 
 ## Automated validation
 
@@ -73,7 +68,7 @@ validation; no action group is required for Bicep deployment.
 
 - Application Insights `ai-<base>-<env>` exists and has a connection string;
   otherwise skipped clearly when not provisioned.
-- Worker/BFF app settings include
+- The BFF app settings include
   `APPLICATIONINSIGHTS_CONNECTION_STRING`, `OTEL_SERVICE_NAME` (expected
   service name), `OTEL_TRACES_SAMPLER_ARG` and `Logging__LogLevel__Default`;
   missing settings/service mismatch fail; absent apps skip.
@@ -91,27 +86,24 @@ telemetry.
   `password`, `content`, `body`, `text`, `alias`, `email`, `phone`, `author`,
   `question`, `query`, `transcript`, `audio`, cookies) and redacts values; unit
   tests cover conventions and filtering.
-- Raw payload logging was removed from the transcription and Event Grid/queue
-  consumer paths; logs carry event IDs, memory IDs and counts rather than
-  memory content, prompts, aliases, tokens or validation codes. The durable
-  consumer ledger stores IDs/metadata/business keys/error type only under a
-  30-day TTL, never message bodies. Generated image/build layers exclude `.env*`, tests and
-  secrets.
+- Contributor API/MCP audit records store IDs, actor/integration, operation,
+  outcome and request ID only; bearer tokens, headers, memory content and
+  transcript content are never logged or stored in audit records.
 - Telemetry volume/cost assumptions (verify current Azure Monitor/Log Analytics
   regional pricing; no live baseline is claimed here):
 
-| Stage                       | Assumptions                                                                                                                             | Expected direction                                                                           |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Baseline (pre-optimization) | Default worker/Application Insights telemetry, no explicit sampling, 30-day dev retention, 1 GB/day cap ceiling                         | Higher sampled log/trace volume; duplicate trace paths possible                              |
-| Optimized                   | Head sampling 1.0 dev / 0.25 non-dev; Warning default logs non-dev, Information for MemoryWell only; retention 30/90 days; cap 1 GB/day | Lower non-dev telemetry volume/cost; dev keeps full traces for diagnosis; cap protects spend |
+| Stage                       | Assumptions                                                                                                                                         | Expected direction                                                                           |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Baseline (pre-optimization) | Worker+BFF Application Insights telemetry, no explicit sampling, 30-day dev retention, 1 GB/day cap ceiling                                         | Higher sampled log/trace volume; duplicate trace paths possible                              |
+| Optimized                   | Single BFF; head sampling 1.0 dev / 0.25 non-dev; Warning default logs non-dev, Information for MemoryWell only; retention 30/90 days; cap 1 GB/day | Lower non-dev telemetry volume/cost; dev keeps full traces for diagnosis; cap protects spend |
 
 - Signals preserved under sampling/cap exhaustion: failed memory saves and
   authorization failures (`requests` where `success == false` or 401/403),
-  background/Function errors and poison/DLQ (`DeadletteredMessages` alert plus
-  DLQ depth workbook panel), restore/backup verification
-  (`memwell backup verify`/runbook evidence), and DLQ/event routes. Critical
-  alerts are never disabled to save cost; investigate cap exhaustion rather
-  than dropping safeguards.
+  API/function errors and backup verification (`memwell backup verify`/runbook
+  evidence). Critical safeguards are never disabled to save cost; investigate
+  cap exhaustion rather than dropping safeguards. Retired live queues/Event Grid
+  resources may still emit cost metrics until owner-approved cleanup; they are
+  not part of the target application path.
 - Operational queries:
 
 ```kql
@@ -119,12 +111,12 @@ telemetry.
 requests | where success == false and (url has "/memories" or resultCode in ("401","403"))
 | summarize Failures=count() by bin(timestamp, 5m), cloud_RoleName, resultCode, name
 
-// Background job / Event Grid / Storage Queue errors
+// API and function errors
 traces | where severityLevel >= 3 | summarize Errors=count() by bin(timestamp, 5m), cloud_RoleName, message
 
-// Poison-queue depth and Event Grid delivery/dead-letter signals
-AzureMetrics | where MetricName in ("QueueMessageCount", "DeadLetteredCount", "DeliveryAttemptFailCount")
-| summarize max(Maximum) by ResourceId, MetricName, bin(TimeGenerated, 5m)
+// Contributor API / MCP failures by operation
+requests | where url has "/api/v1" or url has "/api/mcp"
+| summarize Requests=count(), Failures=countif(success == false) by bin(timestamp, 5m), name, resultCode
 ```
 
 Compare before/after ingestion GB, retention and cost via `memwell cost` and
@@ -134,9 +126,8 @@ Log Analytics usage metrics (#239) once deployed; document tradeoffs in
 ## References
 
 - Resource definitions: `infra/foundation.bicep`, `infra/modules/monitor.bicep`,
-  `infra/modules/appinsights.bicep`, `infra/modules/workbook.bicep`,
-  `infra/modules/dlqalert.bicep`
-- Event and dead-letter behavior: [`EVENTS.md`](EVENTS.md)
+  `infra/modules/appinsights.bicep`, `infra/modules/workbook.bicep`
+- Retired messaging inventory/cleanup: [`INFRASTRUCTURE_RETIREMENT.md`](INFRASTRUCTURE_RETIREMENT.md)
 - Logging conventions: `tools/memwell-cli/internal/log/` and
   `./tools/shims/memwell check logging`
 - Hosting/cost context: [`HOSTING.md`](HOSTING.md)

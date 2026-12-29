@@ -46,7 +46,7 @@ func TestProvisionAllFailureSummaryWithInvalidTemplate(t *testing.T) {
 		"Resource:  Microsoft.Resources/resourceGroups", "Template path: properties.template.resources[0]",
 		"line 1", "column 1332",
 		"Provisioning failed (0s)", "Recommended action:", "Summary:",
-		"0 completed", "1 failed", "4 not run", "Exit code: 1",
+		"0 completed", "1 failed", "3 not run", "Exit code: 1",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
@@ -90,7 +90,7 @@ func TestProvisionAllFailureSummaryTTYPreservesDiagnostics(t *testing.T) {
 		"Microsoft.Resources/resourceGroups", "Template path: properties.template.resources[0]",
 		"line 1", "column 1332",
 		"Provisioning failed (0s)", "Recommended action:", "Summary:",
-		"0 completed", "1 failed", "4 not run", "Exit code: 1",
+		"0 completed", "1 failed", "3 not run", "Exit code: 1",
 		"Log: " + opts.Log.ConciseRunLogPath(),
 	} {
 		if !strings.Contains(out, want) {
@@ -137,7 +137,7 @@ func TestProvisionServerBusySummaryIsRootCauseFirst(t *testing.T) {
 		"Summary:",
 		"+ 2 completed",
 		"x 1 failed",
-		". 2 not run",
+		". 1 not run",
 		"Log: " + logger.ConciseRunLogPath(),
 		"Exit code: 1",
 	} {
@@ -459,9 +459,6 @@ func TestProvisionEnvProgressHierarchyAndCacheHitSkip(t *testing.T) {
 	if code := opts.saveDatabasesOutputs(context.Background(), "mw-d-seed-databases", false); code != 0 {
 		t.Fatalf("seed databases outputs code = %d", code)
 	}
-	if code := opts.saveEventGridOutputs(context.Background(), "mw-d-seed-eventgrid", false); code != 0 {
-		t.Fatalf("seed eventgrid outputs code = %d", code)
-	}
 	entries := map[string]cache.Entry{}
 	fp := opts.functionsFingerprint(opts.loadOutputs())
 	cache.Record(entries, "env:functions", fp, "")
@@ -471,7 +468,7 @@ func TestProvisionEnvProgressHierarchyAndCacheHitSkip(t *testing.T) {
 	if code := ProvisionEnv(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d\n%s", code, buf.String())
 	}
-	if len(rec.deployments) != 3 {
+	if len(rec.deployments) != 2 {
 		t.Fatalf("deployments = %d, want 3 (functions cache-hit)\n%s", len(rec.deployments), buf.String())
 	}
 	out := stripANSIForTest(buf.String())
@@ -480,7 +477,7 @@ func TestProvisionEnvProgressHierarchyAndCacheHitSkip(t *testing.T) {
 		"Provisioning foundation",
 		"Provisioning functions",
 		"[cache-hit]",
-		"Completed: 3  Skipped: 1  Failed: 0",
+		"Completed: 2  Skipped: 1  Failed: 0",
 		"Skipped phases: Provisioning functions ([cache-hit])",
 	} {
 		if !strings.Contains(out, want) {
@@ -537,9 +534,8 @@ func TestProvisionEnvDryRunDoesNotWriteFilesOrCache(t *testing.T) {
 	for _, want := range []string{
 		"MemoryWell provisioning - environment",
 		"Provisioning foundation",
-		"Provisioning eventgrid",
 		"Provisioning functions",
-		"Completed: 4  Skipped: 0  Failed: 0",
+		"Completed: 3  Skipped: 0  Failed: 0",
 		"Plan: Provisioning foundation",
 	} {
 		if !strings.Contains(out, want) {

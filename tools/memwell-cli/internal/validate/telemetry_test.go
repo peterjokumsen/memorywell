@@ -262,7 +262,7 @@ func TestRunTelemetry(t *testing.T) {
 	if code := RunTelemetry(context.Background(), opts); code != 0 {
 		t.Fatalf("code = %d\n%s", code, buf.String())
 	}
-	if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 4") {
+	if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 3") {
 		t.Fatalf("output = %s", buf.String())
 	}
 }

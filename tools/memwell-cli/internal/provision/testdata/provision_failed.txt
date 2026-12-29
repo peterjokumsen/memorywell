@@ -5,8 +5,7 @@ MemoryWell provisioning - all
   Action:       create (requested)
   Cache:        enabled (unchanged phases reused)
   Log:          <log>
-  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning eventgrid
-    -> Provisioning functions
+  Plan: Provision shared infrastructure -> Provisioning foundation -> Provisioning databases -> Provisioning functions
 [running] Provision shared infrastructure
   [running] Check shared resource group state
   [succeeded] Check shared resource group state — existing state: Succeeded; requested action: create (0s)
@@ -17,7 +16,6 @@ MemoryWell provisioning - all
 [failed] Provision shared infrastructure — template validation failed (0s)
 [not-run] Provisioning foundation
 [not-run] Provisioning databases
-[not-run] Provisioning eventgrid
 [not-run] Provisioning functions
 Provisioning failed (0s)
 
@@ -39,7 +37,7 @@ Recommended action:
 Summary:
   + 0 completed
   x 1 failed
-  . 4 not run
+  . 3 not run
 
 Log: <log>
 Exit code: 1

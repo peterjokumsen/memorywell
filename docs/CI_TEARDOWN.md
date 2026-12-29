@@ -57,12 +57,12 @@ selector other than `staging`; mutation requires `confirm_staging=true`.
 
 The workflow uses the protected `azure` GitHub environment and OIDC. Add a
 `DEPLOYMENT_SP_OBJECT_ID` secret for the scoped staging deployment identity
-(also used for scoped storage/Key Vault role assignments) and, when PostgreSQL
-is enabled, `STAGING_POSTGRES_ADMIN_PASSWORD`. Restrict that identity's Azure
-role assignments to `rg-<base>-staging` and its staging storage/vault/key
-resources only; never grant it production delete permissions. Optional
-variables: `STAGING_ENABLE_POSTGRES`, `STAGING_ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
-`STAGING_ENABLE_POSTGRES_PRIVATE_ENDPOINT`, and `CORS_ALLOWED_ORIGINS`.
+(also used for scoped storage/Key Vault role assignments). PostgreSQL and its
+staging password/private-endpoint variables were retired by #552. Restrict that
+identity's Azure role assignments to `rg-<base>-staging` and its staging
+storage/vault/key resources only; never grant it production delete permissions.
+Optional variables: `STAGING_ENABLE_KEYVAULT_PRIVATE_ENDPOINT` and
+`CORS_ALLOWED_ORIGINS`.
 
 Setup is one-time and manual: Azure app registration + RBAC, then GitHub
 environment/secrets/variables.

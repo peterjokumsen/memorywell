@@ -1,16 +1,18 @@
 # Web API (BFF)
 
-The web backend-for-frontend is the Python 3.11 Azure Functions v2 app in
-`backends/bff` (`function_app.py` + `memorywell_bff`). It is the authoritative
-product HTTP surface: CRUD, invite claim, review, prompt generation, upload metadata/event,
-legacy-shape memory compatibility, health and OpenAPI. Its HTTP Functions
-preserve the existing CRUD routes, Cosmos document shape, and OpenAPI contract.
+The web backend-for-frontend is the single Python 3.11 Azure Functions v2 app
+in `backends/bff` (`function_app.py` + `memorywell_bff`). It is the authoritative
+product HTTP surface: manual web CRUD, invite claim, human review, private media,
+session/bootstrap, versioned contributor API (`/api/v1`), thin MCP adapter
+(`/api/mcp`), health and OpenAPI. Internal AI prompts/chat/cadence and the
+background Workers host were removed by the BYOAI cutover
+([ADR 0008](adr/0008-byoai-cutover.md), #547–#552).
 
-## Entities and endpoints
+## Web entities and endpoints
 
 The BFF registers collection and item routes for:
 
-`households`, `chronicles`, `contributors`, `invites`, `prompts`, `memories`,
+`households`, `chronicles`, `contributors`, `invites`, `memories`,
 `transcripts`, `flags`, and `alias-history`.
 
 It also serves `GET /api/session` as the server-authoritative authenticated
@@ -31,56 +33,21 @@ With the default Functions `/api` route prefix, each entity supports:
   never expose the plaintext or hash. The claim body is
   `{ "token": "...", "displayAlias": "..." }` (legacy `code` and query `token`
   remain accepted for older clients/proxies) and returns the claimed invite
-  document without token material. Tokens are single-use, revoked invites and
-  expired invites (default expiry 14 days; date-only values expire at the end
-  of that UTC day) are rejected, alias validation rejects invalid/conflicting
-  aliases, and claims are serialized per invite with compensating rollback on
-  write failure. The claim marks the invite `claimed`, creates or updates the
-  contributor membership with the invite role and selected display alias (including
-  a canonical per-chronicle alias map), writes deterministic alias history per
-  household chronicle, emits `invite.claimed` and `alias.updated` domain events,
-  and is rate-limited per authenticated principal (10 attempts per minute).
-  Rejections never echo or log token values.
+  document without token material. Tokens are single-use; revoked/expired
+  invites (default expiry 14 days; date-only values expire at the end of that
+  UTC day) are rejected, alias validation rejects invalid/conflicting aliases,
+  and claims are serialized per invite with compensating rollback on write
+  failure. The claim marks the invite `claimed`, creates or updates contributor
+  membership with the invite role and selected display alias (including a
+  canonical per-chronicle alias map), writes deterministic alias history per
+  household chronicle, and is rate-limited per authenticated principal (10
+  attempts per minute). Rejections never echo or log token values.
 - `POST /api/review/alias/{flagId}/apply` — owner-only composite alias
   application: updates the contributor alias, writes deterministic alias
   history, and marks the alias flag approved with server-side rollback and
   per-target serialization so failures cannot leave partial state.
-
-Additional consolidated BFF routes:
-
-- `POST /api/prompts/generate` — prompt generation over shared Core
-  `PromptContextService` / `Prompter`, preserving the legacy snake_case
-  request, `{"question": ...}` response, 422 validation, 429 AI quota
-  (`code=ai_quota_exceeded`), 503 unconfigured/unavailable AI model
-  (`code=ai_unavailable`), write-role authorization, household/chronicle scope
-  and cancellation. Malformed JSON returns `400`. Memory creation fails closed
-  (`503`) if the shared `IMemoryWriter` is not configured rather than writing
-  directly to storage.
-- `POST /api/prompts/chat` — authenticated Prompter chat contract used by
-  `apps/web-chat`: accepts `{ chronicleId, contributorId, message, persona?, promptId? }`,
-  resolves the verified session membership for the chronicle's household and
-  rejects unauthenticated/observer/cross-household/identity-mismatch callers.
-  The server derives the canonical contributor id and chronicle alias (with
-  optional contributor persona), atomically claims the displayed pending/delivered
-  prompt when supplied (or latest respondable prompt for legacy clients), saves
-  the message through the shared memory pipeline, finalizes that prompt with
-  `responded`/`respondedAt`/`responseMemoryId`, persists an idempotent delivered
-  follow-up prompt linked to the actual parent prompt and returns
-  `{ reply, savedMemoryId, followupPromptId }` so the next turn can explicitly
-  associate with that follow-up. Concurrent responses cannot overwrite an active
-  or completed response association (`409` conflict/busy); retrying the same
-  prompt response returns the existing saved memory/follow-up without
-  duplication. Prompt-response memory IDs are deterministic and existing stored
-  memory is reused on retries after interruption, so retries do not overwrite
-  concurrent memory edits or duplicate processing.
-  Missing session or chronicle context is rejected rather than falling back to
-  `default`/`anonymous` identifiers. Quota or unconfigured model calls never
-  bypass AI limits: the memory is still persisted and a deterministic follow-up
-  reply is returned.
-- `GET /api/prompts/pending?chronicleId=...&contributorId=...` — authenticated
-  prompt delivery endpoint for the active membership; returns
-  `{ "prompt": <prompt record or null> }` and marks the latest pending prompt
-  `delivered`.
+- `POST /api/review/report` — authenticated human report route for contributors
+  to flag a memory for owner review without any AI classification model.
 - `POST /api/uploads` — authenticated multipart media upload. Requests are
   bounded to 10 MiB (`413`), validated for allowed audio/photo content types,
   magic bytes/image decoding, safe filename, memory id and canonical contributor
@@ -89,10 +56,9 @@ Additional consolidated BFF routes:
   `media-derived`, and linked to an existing live memory document
   (`photoUrl`/`photoMedia` or `hasAudio`/`audioUrl`/`audioMedia`). Uploads whose
   memory is missing/deleted return `404`, and link mutation conflicts return
-  `409`; success is never reported and voice events are not published unless
-  the memory link succeeds. Voice uploads publish deterministic `voice.received`
-  (memory id + content hash) and return `status=queued` with `event_id`; photo
-  uploads return `status=stored` with `kind`, `content_hash`, `container`,
+  `409`; success is never reported unless the memory link succeeds. Voice
+  uploads return stored private-blob metadata (no event/transcription queue);
+  photo uploads return `status=stored` with `kind`, `content_hash`, `container`,
   `blob_name` and derived variants.
 - `GET /api/media/{memoryId}` — authorized streaming retrieval
   (`kind=photo|voice`, `variant=display|thumbnail|original`) after membership
@@ -101,37 +67,47 @@ Additional consolidated BFF routes:
   access remains disabled.
 - `POST /api/memories/record` and `GET /api/memories/chronicle/{chronicleId}` —
   legacy snake_case memory response compatibility over the same BFF
-  authorization, privacy visibility and shared `IMemoryWriter` behavior.
-- `GET /api/health` and `GET /api/ready` — operational probes. Liveness
-  returns `{ "status": "ok" }`; readiness validates the configured Cosmos
-  dependency and returns `503` with `status=unavailable` when not ready. The
-  BFF OpenAPI document remains at `GET /api/openapi.json`.
+  authorization, privacy visibility and shared deterministic memory service.
+- `GET /api/health`, `GET /api/ready` — operational probes. Liveness returns
+  `{ "status": "ok" }`; readiness validates the configured Cosmos dependency
+  and returns `503` with `status=unavailable` when not ready. The BFF OpenAPI
+  document remains at `GET /api/openapi.json`.
 
-The retired standalone API root routes and proxy routes are mapped in
-[`API_CONSOLIDATION.md`](API_CONSOLIDATION.md); no product browser caller used
-them and the Container App host is retired by ADR 0006.
+Removed routes: `/api/prompts` CRUD, `POST /api/prompts/generate`,
+`POST /api/prompts/chat` and `GET /api/prompts/pending`. Requests to those
+paths fail as unsupported; there is no compatibility/dual runtime.
 
-`GET /api/memories` also accepts `householdId` to return memories across
-all chronicles in that household in one request, with optional `limit`,
-`offset`, and `since` (ISO date/timestamp) parameters for recent-activity
-pagination. `OPTIONS` is supported for CORS. Deleted records are excluded
-unless `includeDeleted=true`. The implementation uses Cosmos DB through
-`backends/bff/memorywell_bff/store.py`. Responses are raw Cosmos
-documents, so the typed web client (`libs/ts-lib-api-client`) normalises
-untyped fields on read, including legacy plain-string contributor
-`displayAlias` values to the canonical per-chronicle map.
+### Contributor API and MCP
+
+- `/api/v1` — delegated contributor integration API for chronicles, bounded
+  memory search/list/get/create/update, media attach/retrieval, optional
+  transcript submission and integration grants. It requires delegated token
+  scopes plus an active chronicle-scoped grant, idempotency keys, If-Match/ETag
+  conflicts, rate limiting and redacted append-only audit events. See
+  [API_V1.md](API_V1.md) and [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+- `POST /api/mcp` and `GET /api/.well-known/oauth-protected-resource` — thin
+  Streamable HTTP JSON-RPC MCP adapter (`initialize`, `ping`, `tools/list`,
+  `tools/call`) over the same `/api/v1` service/authorization layer, with
+  `confirm: true` required for mutations. See
+  [MCP_INTEGRATIONS.md](MCP_INTEGRATIONS.md) and
+  [`skills/memorywell-contributor/SKILL.md`](../skills/memorywell-contributor/SKILL.md).
+
+`GET /api/memories` also accepts `householdId` to return memories across all
+chronicles in that household in one request, with optional `limit`, `offset`,
+and `since` (ISO date/timestamp) parameters for recent-activity pagination.
+`OPTIONS` is supported for CORS. Deleted records are excluded unless
+`includeDeleted=true`. Responses are raw Cosmos documents, so the typed web
+client (`libs/ts-lib-api-client`) normalises untyped fields on read, including
+legacy plain-string contributor `displayAlias` values to the canonical
+per-chronicle map. Legacy AI/change-feed fields may exist in old documents and
+are ignored.
 
 ## OpenAPI and generated types
 
 - The BFF serves its spec at `GET /api/openapi.json`.
 - `cd libs/ts-lib-api-types && npm run generate` generates
   `libs/ts-lib-api-types/src/generated.ts` from the running BFF on port `7071`.
-- The React app also has a generated client type file:
-  `cd apps/web && npm run generate:api-types` reads
-  `apps/web/src/api/openapi.json` and writes
-  `apps/web/src/api/types.generated.ts`.
-
-Do not edit generated files by hand.
+- Do not edit generated files by hand.
 
 ## Local development
 
@@ -139,45 +115,41 @@ Do not edit generated files by hand.
 - The app uses the Python 3.11 Azure Functions v2 programming model
   (`function_app.py` + `memorywell_bff`) and requires the locked `uv`
   workspace environment plus Azure Functions Core Tools v4. Copy
-  `local.settings.json.template` to the ignored `local.settings.json` for local
-  Cosmos emulator settings. Run the Python host with `pnpm dev:bff` (`uv run --project .. --frozen
---all-packages --group dev func start --port 7071`; Playwright uses the same
-  default and sets `FUNCTIONS_WORKER_RUNTIME=python`).
-- Start the web/SWA proxy after the BFF is responding:
-  `pnpm dev:web`.
-- Start Cosmos emulator, Azurite, BFF, and web together:
+  `backends/bff/local.settings.json.template` to the ignored
+  `local.settings.json` for local Cosmos emulator settings. Run the Python host
+  with `pnpm dev:bff` (`uv run --project .. --frozen --all-packages --group dev
+func start --port 7071`; Playwright uses the same default and sets
+  `FUNCTIONS_WORKER_RUNTIME=python`). Local dev uses synthetic auth only when
+  `DEPLOYMENT_ENVIRONMENT=dev` and `DEV_SYNTHETIC_USERS_ENABLED=true`.
+- Start Cosmos emulator, Azurite (Functions host state), BFF and web together:
   `pnpm dev:all`.
 
 ## Authentication, authorization, and CORS
 
-- Product HTTP endpoints require an authenticated Easy Auth / Static Web Apps
-  principal carried by the platform-issued `x-ms-client-principal` header.
-  The raw principal-id header fallback is not accepted, malformed headers are
-  rejected. Only public health/validation endpoints (`/health`, `/ready`,
-  OpenAPI, and CORS preflight `OPTIONS`) are reachable without an
-  authenticated principal. Hosting must terminate Easy Auth / SWA
-  authentication at the trusted edge before forwarding these headers to the
-  BFF.
-- **Membership-only authorization:** the verified edge principal contributes
-  only identity (`userId`, display/userDetails, `identityProvider`). Legacy
-  role and household/chronicle scope claims are parsed as ignored identity
-  data (or rejected/absent) and never grant product access. Domain roles and
-  household scope come exclusively from Cosmos `contributors` documents
-  matched by stored verified `userId` (plus `identityProvider` when recorded);
-  email/contact/userDetails are never used to authorize. Duplicate/ambiguous
-  matches fail closed. Legacy contributor documents without `userId` require
-  explicit operator repair.
+- Product HTTP endpoints require either a verified Bearer access token or, only
+  in explicit dev-disposable synthetic mode (`DEPLOYMENT_ENVIRONMENT=dev` and
+  `DEV_SYNTHETIC_USERS_ENABLED=true`), a valid synthetic
+  `x-ms-client-principal` header for local fixtures/tests. In non-synthetic
+  environments spoofed principal/identity headers are rejected; malformed
+  headers fail closed. Public probes are limited to `/api/health`,
+  `/api/ready`, OpenAPI/discovery and CORS preflight `OPTIONS`. See
+  [AUTH_IDENTITY.md](AUTH_IDENTITY.md) for Entra External ID issuer/audience/
+  JWKS/tenant validation, browser OIDC PKCE setup and delegated scopes/grants.
+- **Membership-only authorization:** the verified principal contributes only
+  identity (`userId`, display/userDetails, `identityProvider`). Provider role
+  or household claims never grant product access. Domain roles and household
+  scope come exclusively from Cosmos `contributors` documents matched by
+  stored verified `(identityProvider, userId)`; email/contact/userDetails are
+  never used to authorize. Duplicate/ambiguous matches fail closed. Legacy
+  contributor documents without `userId` require explicit operator repair.
 - `GET /api/session` returns `401` when unauthenticated, `503` when Cosmos is
   not configured, or `200` with:
   `{ status, user: { userId, displayName, identityProvider }, memberships:
 [{ householdId, contributorId, role }], canInitializeHousehold }`.
   `status` is `ready` when the principal has at least one unambiguous
   membership, `setup_required` when the matching initial-owner bootstrap is
-  pending with zero households, otherwise `unassigned`. The client may keep
-  the selected household locally, but role/navigation resolve from that
-  membership and reset when it disappears; every API request authorizes
-  independently against the target household. A stale or revoked membership
-  fails closed (`403`).
+  pending with zero households, otherwise `unassigned`. A stale or revoked
+  membership fails closed (`403`).
 - **Initial-owner bootstrap:** `infra/modules/cosmos.bicep` defines the
   dedicated `instance` container (`partition key /id`). The singleton
   `instance/owner` document stores `{ id: "owner", identityProvider, userId,
@@ -187,57 +159,39 @@ updatedAt? }` and is written by `memwell owner bootstrap/repair` (see
   [`CLI.md`](CLI.md)). Only a matching pending record with zero households
   grants `setup_required`: the BFF then permits only `GET /api/session` and
   `POST /api/households`. That request atomically claims
-  `pending -> initializing` with an ETag-conditional replace that records a
-  fresh `claimToken`, `claimStartedAt` and `claimMode: "setup"`, creates the
-  first household and deterministic founder `Owner` contributor, then marks
-  the record `claimed` only if the stored version, claim token, identity and
+  `pending -> initializing` with an ETag-conditional replace recording a fresh
+  `claimToken`, `claimStartedAt` and `claimMode: "setup"`, creates the first
+  household and deterministic founder `Owner` contributor, then marks the
+  record `claimed` only if the stored version, claim token, identity and
   `initializing` status still match; the same fences guard rollback to
-  `pending`. Completion/rollback clear the claim marker fields. Setup household
-  and contributor documents carry operation/version ownership markers; writes
-  and cleanup recheck the active claim and only conditionally delete an
-  unedited operation-owned document after confirming rollback ownership.
-  Ambiguous upsert/replace responses are reconciled by re-reading the singleton
-  and documents so committed-but-response-lost completions return success while
-  recovered, edited, or uncertain resources are preserved for operator repair.
-  Concurrent or stale attempts yield one success and conflicts (`409`) for
-  others without overwriting changed identity/version state.
-  Strict single-household rule: once any household exists,
-  `POST /api/households` returns `409`; there is no persistent instance-wide
-  role or additional household creation path.
+  `pending`. Concurrent/stale attempts yield one success and `409` conflicts.
+  Strict single-household rule: once any household exists, `POST /api/households`
+  returns `409`.
 - **Guarded repair:** `memwell owner repair --household <id> --yes` is the
   documented recovery path when households exist without an active Owner or an
   initialization was interrupted/stale. It uses versioned owner reservations
-  (`claimToken`/`claimStartedAt`/ETag), conditional contributor writes with
-  snapshot/version revalidation and reconciliation of ambiguous write responses
-  before compensation, preserves unrelated memberships/data, never overwrites
-  an active Owner, requires explicit `--household`/`--replace` and
-  confirmation, and supports `--dry-run` and `--stale-after` (default `2m`).
-  Active initialization is refused; stale initialization is inspected and
-  reconciled idempotently. `memwell owner status` reports recorded Cosmos state
-  (including initialization activity) only; `/api/ready` remains dependency
-  readiness and does not assert authenticated owner verification. Declare
-  authenticated-owner readiness only after owner-approved signed-in
+  and conditional contributor writes with reconciliation before compensation,
+  preserves unrelated memberships/data, never overwrites an active Owner,
+  requires explicit `--household`/`--replace` and confirmation, and supports
+  `--dry-run` and `--stale-after` (default `2m`). Active initialization is
+  refused; stale initialization is inspected/reconciled idempotently.
+  `memwell owner status` reports recorded Cosmos state only; `/api/ready`
+  remains dependency readiness and does not assert authenticated owner
   verification.
 - Memory reads enforce role/privacy visibility: Full Contributors see only
   their own memories, Observers see non-private memories, and Owners see all
   except memories marked private by another Owner/Admin. Only Owners may set
   `isPrivate` on memory create/update. Owners manage households, chronicles,
-  contributors, invites, and flags; Owners and Full Contributors can write
-  memories, prompts, transcripts, `uploads`, and alias history; Observers are
-  read-only. Recipients remain locked to their dedicated view.
-- The retired API proxy is no longer part of the request path. BFF memory,
-  prompt, upload and invite-claim routes enforce the same membership role,
-  household/chronicle scope and privacy rules directly through shared Core
-  and BFF authorization services; the duplicate Workers invite HTTP trigger
-  is removed. Invite claim persists the invitee's verified `userId` and
-  `identityProvider`; the frontend refreshes `GET /api/session` after a
-  successful claim, confirms the exact claimed household membership before
-  navigation, and retries only the session check (never the invite) while
-  pending instead of inferring authority from claims.
+  contributors, invites, flags and alias-application review; Owners and Full
+  Contributors can write memories, transcripts, uploads and alias history;
+  Observers are read-only. Recipients remain locked to their dedicated view.
+- Contributor API/MCP calls additionally require delegated token scopes and
+  live chronicle-scoped grants; see [API_V1.md](API_V1.md). Grants never grant
+  Owner/admin/delete capabilities and revocation/expiry denies immediately.
 - CORS uses an explicit allowlist from `CORS_ALLOWED_ORIGINS` (comma-separated
-  origins, usually the Static Web App URL plus local development ports).
+  origins, usually the Static Web App URL plus local development origins).
   Wildcards are rejected. The API fails preflight/requests from origins outside
   the allowlist; the BFF mirrors the same configured allowlist when writing
-  CORS response headers.
-- Local development can use the origins in `.env.example`; production
-  deployments must set `CORS_ALLOWED_ORIGINS` explicitly.
+  CORS response headers. CORS is never authorization.
+- Local development can use the origins in `.env.example`; deployed
+  environments must set `CORS_ALLOWED_ORIGINS` explicitly to the SWA URL.

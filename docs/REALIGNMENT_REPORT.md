@@ -1,5 +1,10 @@
 # Realignment report (Phase 10)
 
+> **Historical report:** this captures an earlier realignment baseline. The
+> BYOAI cutover (#545/#547–#552) later retired `backends/workers`, Event Grid,
+> queues, PostgreSQL/pgvector and internal AI agents; see
+> [ADR 0008](adr/0008-byoai-cutover.md).
+
 > Historical audit snapshot. The repository-owned .NET backend runtime was
 > later migrated to Python 3.11 by ADR 0007 (#487–#493).
 

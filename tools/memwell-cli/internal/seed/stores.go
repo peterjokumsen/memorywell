@@ -8,8 +8,6 @@ import (
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
-	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
-	"github.com/jackc/pgx/v5"
 )
 
 // CosmosClientStore is the azcosmos-backed CosmosStore.
@@ -56,34 +54,14 @@ func (s *CosmosClientStore) ContainerIDs(ctx context.Context) ([]string, error) 
 	return ids, nil
 }
 
-// CreateContainer creates a container, adding the memories vector index.
-func (s *CosmosClientStore) CreateContainer(ctx context.Context, name, partitionKey string, vectorIndex bool) error {
+// CreateContainer creates a container with the target hash partition key.
+func (s *CosmosClientStore) CreateContainer(ctx context.Context, name, partitionKey string) error {
 	properties := azcosmos.ContainerProperties{
 		ID: name,
 		PartitionKeyDefinition: azcosmos.PartitionKeyDefinition{
 			Kind:  azcosmos.PartitionKeyKindHash,
 			Paths: []string{partitionKey},
 		},
-	}
-	if vectorIndex {
-		properties.IndexingPolicy = &azcosmos.IndexingPolicy{
-			IndexingMode:  azcosmos.IndexingModeConsistent,
-			IncludedPaths: []azcosmos.IncludedPath{{Path: "/*"}},
-			ExcludedPaths: []azcosmos.ExcludedPath{{Path: `/"_etag"/?`}, {Path: "/embedding/*"}},
-			VectorIndexes: []azcosmos.VectorIndex{
-				{Path: "/embedding", Type: azcosmos.VectorIndexTypeFlat},
-			},
-		}
-		properties.VectorEmbeddingPolicy = &azcosmos.VectorEmbeddingPolicy{
-			VectorEmbeddings: []azcosmos.VectorEmbedding{
-				{
-					Path:             "/embedding",
-					DataType:         azcosmos.VectorDataTypeFloat32,
-					DistanceFunction: azcosmos.VectorDistanceFunctionCosine,
-					Dimensions:       EmbeddingDims,
-				},
-			},
-		}
 	}
 	_, err := s.db.CreateContainer(ctx, properties, nil)
 	return err
@@ -135,63 +113,3 @@ func (s *CosmosClientStore) Count(ctx context.Context, containerName string) (in
 	}
 	return total, nil
 }
-
-// KeyVaultStore is the azsecrets-backed SecretStore.
-type KeyVaultStore struct{ client *azsecrets.Client }
-
-var _ SecretStore = (*KeyVaultStore)(nil)
-
-// NewKeyVaultStore connects to https://<vault>.vault.azure.net.
-func NewKeyVaultStore(vaultName string) (*KeyVaultStore, error) {
-	credential, err := azidentity.NewDefaultAzureCredential(nil)
-	if err != nil {
-		return nil, fmt.Errorf("azure credential: %w", err)
-	}
-	client, err := azsecrets.NewClient("https://"+vaultName+".vault.azure.net", credential, nil)
-	if err != nil {
-		return nil, fmt.Errorf("key vault client: %w", err)
-	}
-	return &KeyVaultStore{client: client}, nil
-}
-
-// Secret resolves one Key Vault secret.
-func (s *KeyVaultStore) Secret(ctx context.Context, name string) (string, error) {
-	response, err := s.client.GetSecret(ctx, name, "", nil)
-	if err != nil {
-		return "", err
-	}
-	if response.Value == nil {
-		return "", fmt.Errorf("secret %s has no value", name)
-	}
-	return *response.Value, nil
-}
-
-// PostgresConnection is the pgx-backed PostgresStore.
-type PostgresConnection struct{ conn *pgx.Conn }
-
-var _ PostgresStore = (*PostgresConnection)(nil)
-
-// NewPostgresConnection connects using the Key Vault DSN.
-func NewPostgresConnection(ctx context.Context, dsn string) (*PostgresConnection, error) {
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		return nil, fmt.Errorf("postgres connect: %w", err)
-	}
-	return &PostgresConnection{conn: conn}, nil
-}
-
-// Exec runs one statement.
-func (s *PostgresConnection) Exec(ctx context.Context, sql string, args ...any) error {
-	_, err := s.conn.Exec(ctx, sql, args...)
-	return err
-}
-
-// CountDocuments counts mirrored rows.
-func (s *PostgresConnection) CountDocuments(ctx context.Context) (int, error) {
-	var count int
-	err := s.conn.QueryRow(ctx, "SELECT count(*) FROM documents").Scan(&count)
-	return count, err
-}
-
-// Close releases the connection.
-func (s *PostgresConnection) Close(ctx context.Context) error { return s.conn.Close(ctx) }

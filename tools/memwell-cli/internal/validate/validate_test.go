@@ -505,7 +505,7 @@ func TestRunResources(t *testing.T) {
 		if code := RunResources(context.Background(), opts); code != 0 {
 			t.Fatalf("code = %d", code)
 		}
-		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 9") {
+		if !strings.Contains(buf.String(), "Skipped (not yet provisioned): 7") {
 			t.Fatalf("output = %s", buf.String())
 		}
 	})

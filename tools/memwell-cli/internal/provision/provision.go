@@ -24,7 +24,6 @@ import (
 
 // Publisher is implemented by the publish command.
 type Publisher interface {
-	Functions(ctx context.Context, ignoreCache bool) int
 	BFF(ctx context.Context, ignoreCache bool) int
 	Web(ctx context.Context) int
 }
@@ -35,20 +34,7 @@ type Validator interface {
 }
 
 // Sub-step names accepted by --only.
-var EnvSubSteps = []string{"foundation", "databases", "functions", "eventgrid"}
-
-// MessagingQueues mirrors infra/modules/storage.bicep and eventgrid.bicep. One
-// independent queue per consumer; memory.recorded fans out to three queues.
-var MessagingQueues = []string{
-	"cadence",
-	"transcription",
-	"memory-writer",
-	"memory-digest",
-	"guardian-review",
-	"owner-review",
-	"alias-requested",
-	"alias-updated",
-}
+var EnvSubSteps = []string{"foundation", "databases", "functions"}
 
 const (
 	// Skipped marks a sub-step excluded by --only/--deployment-mode.
@@ -72,17 +58,13 @@ const (
 	outputFoundationIdentityID                  = "foundation.identityId"
 	outputFoundationIdentityClientID            = "foundation.identityClientId"
 	outputFoundationIdentityPrincipalID         = "foundation.identityPrincipalId"
-	outputFoundationMessagingQueueNamesCsv      = "foundation.messagingQueueNamesCsv"
 	outputFoundationAppInsightsConnectionString = "foundation.appInsightsConnectionString"
 	outputDatabasesCosmosAccountEndpoint        = "databases.cosmosAccountEndpoint"
 	outputDatabasesCosmosDatabaseName           = "databases.cosmosDatabaseName"
 	outputDatabasesKeyVaultUri                  = "databases.keyVaultUri"
-	outputFunctionsFunctionAppName              = "functions.functionAppName"
-	outputEventGridDomainEndpoint               = "eventgrid.eventGridDomainEndpoint"
 	outputFoundationStorageAccountName          = "foundation.storageAccountName"
 	stepProvisionDatabases                      = "provision-databases"
 	stepProvisionFunctions                      = "provision-functions"
-	stepProvisionEventGrid                      = "provision-eventgrid"
 	stepProvisionOwner                          = "provision-owner"
 )
 

@@ -1,7 +1,7 @@
 [project]
 name = "memorywell-backends"
 version = "0.0.0"
-description = "Locked Python workspace for MemoryWell shared Core, BFF and Workers"
+description = "Locked Python workspace for MemoryWell shared Core and BFF"
 requires-python = ">=3.11,<3.12"
 dependencies = []
 

@@ -18,7 +18,6 @@ const (
 	phaseFoundation = "foundation"
 	phaseDatabases  = "databases"
 	phaseFunctions  = "functions"
-	phaseEventGrid  = "eventgrid"
 	phaseOwner      = "owner"
 	phaseValidation = "validation"
 )
@@ -35,8 +34,6 @@ func phaseTitle(id string) string {
 		return "Provisioning databases"
 	case phaseFunctions:
 		return "Provisioning functions"
-	case phaseEventGrid:
-		return "Provisioning eventgrid"
 	case phaseOwner:
 		return "Bootstrap initial owner"
 	case phaseValidation:
@@ -254,7 +251,6 @@ func provisionOutputLines(opts Options) []string {
 	}
 	add("Web", outputs.GetString("functions.webAppUrl"))
 	add("BFF", outputs.GetString("bff.functionAppFqdn"))
-	add("Functions", outputs.GetString("functions.functionAppName"))
 	return lines
 }
 
@@ -267,7 +263,6 @@ const (
 	opSaveOutputs        = "save-outputs"
 	opFinalize           = "finalize"
 	opValidateResources  = "validate-resources"
-	opPublishFunctions   = "publish-functions"
 	opPublishBFF         = "publish-bff"
 	opPublishWeb         = "publish-web"
 	opBootstrapOwner     = "bootstrap-owner"

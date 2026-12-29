@@ -25,12 +25,6 @@ func envSubsteps(opts Options) []envSubstep {
 			fn:      ProvisionDatabases,
 		},
 		{
-			name:    stepProvisionEventGrid,
-			action:  "Provision eventgrid",
-			applies: opts.DeploymentMode == "all" && (opts.Only == "" || opts.Only == "eventgrid"),
-			fn:      ProvisionEventGrid,
-		},
-		{
 			name:              stepProvisionFunctions,
 			action:            "Provision functions",
 			applies:           opts.DeploymentMode == "all" && (opts.Only == "" || opts.Only == "functions"),
@@ -56,8 +50,6 @@ func phaseIDForSubstep(name string) string {
 		return phaseDatabases
 	case stepProvisionFunctions:
 		return phaseFunctions
-	case stepProvisionEventGrid:
-		return phaseEventGrid
 	case stepProvisionOwner:
 		return phaseOwner
 	default:
@@ -148,7 +140,7 @@ func validateEnvArgs(opts Options) int {
 		return 1
 	}
 	if opts.Only != "" && !containsString(EnvSubSteps, opts.Only) {
-		opts.Log.Error("Invalid --only: " + opts.Only + " (expected one of foundation, databases, functions, eventgrid)")
+		opts.Log.Error("Invalid --only: " + opts.Only + " (expected one of foundation, databases, functions)")
 		return 1
 	}
 	provider := strings.TrimSpace(opts.OwnerProvider)

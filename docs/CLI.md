@@ -11,7 +11,7 @@ shared by provisioning and publishing.
 | Command                                                              | Purpose                                                                                                                |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `memwell provision [all\|shared\|env]`                               | Deploy shared and/or environment infrastructure. `all` provisions shared resources and then the environment hierarchy. |
-| `memwell publish [all\|functions\|bff\|web]`                         | Publish Workers/Functions, the BFF, and web artifacts.                                                                 |
+| `memwell publish [all\|bff\|web]`                                    | Publish the single BFF API and web artifacts (`functions` is retired).                                                 |
 | `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                         |
 | `memwell check <target>`                                             | Inspect deployed state and logging.                                                                                    |
 | `memwell teardown`                                                   | Inventory or tear down environments with existing confirmation safeguards.                                             |
@@ -38,16 +38,17 @@ implemented #393 dev capability.
 
 ## Initial-owner bootstrap and recovery
 
-The BFF authorization model is membership-only: Easy Auth/SWA supplies the
-verified identity (`identityProvider` + `userId`), while roles and household
-scope come from Cosmos contributor documents. A freshly provisioned instance
-has no household or contributors until the operator records an explicit
-initial-owner bootstrap.
+The BFF authorization model is membership-only: a verified Entra External ID
+bearer token (or explicit dev-disposable synthetic principal) supplies the
+verified identity (`identityProvider` + `userId`, where provider is the verified
+issuer), while roles and household scope come from Cosmos contributor documents.
+A freshly provisioned instance has no household or contributors until the
+operator records an explicit initial-owner bootstrap.
 
 ```sh
 ./tools/shims/memwell owner bootstrap \
-  --identity-provider aad \
-  --user-id '<verified SWA userId>'
+  --identity-provider '<verified issuer or dev synthetic identityProvider>' \
+  --user-id '<verified token sub or dev synthetic userId>'
 ```
 
 - `owner bootstrap` creates a `pending` singleton record in the Cosmos
@@ -56,7 +57,7 @@ initial-owner bootstrap.
   a different owner identity, and refuses instances that already have
   households (use guarded repair instead). The provider is normalized to
   lowercase; `userId` is not an email login guess and must be copied from the
-  verified SWA principal (`/.auth/me` `clientPrincipal.userId`).
+  verified bearer token `sub` mapped to the issuer identity provider (or the dev synthetic fixture `userId`).
 - `owner status [--json]` is read-only and reports `unconfigured`, `pending`,
   `initialized`, or `needs_repair` from Cosmos state. It exits `0` only for
   `initialized`. It verifies recorded Cosmos state only — it does not prove
@@ -142,7 +143,7 @@ Provisioning integration: `provision env` (or `provision all`) accepts
 `--initial-owner-provider` and `--initial-owner-user-id` together. They apply
 only to full create deployments (`--deployment-mode all` without `--only`);
 what-if, bicep-only, and dry-run runs skip owner writes with an explicit
-message. The idempotent owner step runs after Functions/BFF/web publish and
+message. The idempotent owner step runs after BFF/web publish and
 before post-deploy resource validation; a failed owner bootstrap fails the
 provisioning run. When the flags are omitted, provisioning still succeeds but
 emits an actionable warning explaining how to run `memwell owner bootstrap`.
@@ -223,13 +224,12 @@ structured provisioning view instead of raw diagnostic streams:
   summary (heading, human-readable cause, failed phase/resource, code/status,
   recovery action, counts, concise log path, and exit code). Full error chains,
   identifiers, and diagnostic commands stay in verbose output and the run log.
-- PostgreSQL provisioning is opt-in with `ENABLE_POSTGRES=true` (default
-  `false`); when disabled, the resolve-client-IP operation is skipped with the
-  Postgres-disabled reason, no Postgres/DSN-secret resource is managed, and
-  Functions/BFF omit `POSTGRES_CONNECTION_STRING`.
-- Deployment output collection preserves optional empty outputs (such as
-  disabled PostgreSQL/Key Vault private DNS zone IDs) without retry loops while
-  still waiting for required outputs to appear.
+- PostgreSQL, Workers, Event Grid and application queue/DLQ provisioning are
+  retired; there is no `ENABLE_POSTGRES`, Postgres client-IP lookup or worker
+  publish path. Only the single BFF and web artifacts are deployed/published.
+- Deployment output collection preserves optional empty network/Key Vault DNS
+  outputs (dev has no private network) without retry loops while still waiting
+  for required outputs to appear.
 - Requested action (`Action: create (requested)`), observed existing resource
   state (`existing state: ...`), and actual deployment outcomes (phase state
   and Azure provisioning state) are labelled distinctly.
@@ -242,7 +242,7 @@ cursor movement, animations, colours, or ANSI escape sequences.
 
 ## TTY progress and action lifecycle
 
-For standalone `publish` commands (`functions`, `bff`, `web`, or `all`),
+For standalone `publish` commands (`bff`, `web`, or `all`),
 interactive terminals render live nested progress bars:
 
 - Nested `ProgressSteps` blocks render child bar rows under their parent bar.
@@ -272,11 +272,11 @@ Example TTY output shape (colors/width vary):
 ```text
 Publishing all
 [████████████████████] 100% Publishing all
-  [██████████░░░░░░░░░░]  33% Publishing functions
-    [████████████████████] 100% Publishing Workers
-  [██████████░░░░░░░░░░]  66% Publishing BFF
+  [██████████░░░░░░░░░░]  50% Publishing BFF
     [████████████████████] 100% Publishing BFF
-✓ Publishing all: 3 completed, 0 skipped, 0 failed (elapsed: 1.2s)
+  [████████████████████] 100% Publishing web
+    [████████████████████] 100% Publishing web
+✓ Publishing all: 2 completed, 0 skipped, 0 failed (elapsed: 1.2s)
 ```
 
 ## Cache hits and skips
@@ -288,7 +288,7 @@ completions:
   depends on it (or `--bicep-only` is active), the phase is counted under
   `skipped` in the summary and `Skipped phases:` line without fake deployment
   stages or child actions.
-- A Functions Bicep cache hit still continues to the Functions, BFF and web
+- A functions-phase Bicep cache hit still continues to the BFF and web
   publication operations on create runs; the skipped Bicep prepare operation is
   shown without pretending deployment ran, and publish caches independently
   skip unchanged artifacts.
@@ -311,10 +311,10 @@ completions:
 
 - Mutating commands are logged as mocked commands rather than executed; no
   Azure mutations, file writes, cache writes, or run-log writes occur.
-- `provision all --dry-run` walks shared + foundation/databases/eventgrid/
-  functions with nested publishes, including deployment progression lines for
-  each mocked deployment.
-- `publish all --dry-run` walks functions, BFF, and web phases.
+- `provision all --dry-run` walks shared + foundation/databases/functions with
+  nested BFF/web publishes, including deployment progression lines for each
+  mocked deployment.
+- `publish all --dry-run` walks BFF and web phases.
 - `teardown --dry-run` performs a real read-only Azure inventory and
   classification check (not mocked commands); it reports the classified
   resources that would be deleted and never mutates Azure.
@@ -363,10 +363,9 @@ Publish plain-line example:
 ```text
 $ ./tools/shims/publish all --dry-run | cat
 Publishing all
-OK: Publishing functions: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
 OK: Publishing BFF: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
 OK: Publishing web: 1 completed, 0 skipped, 0 failed (elapsed: 0s)
-OK: Publishing all: 3 completed, 0 skipped, 0 failed (elapsed: 0s)
+OK: Publishing all: 2 completed, 0 skipped, 0 failed (elapsed: 0s)
 ```
 
 ## Deployment progression states
@@ -399,7 +398,7 @@ Provisioning and deployment failures put the most actionable cause first. The
 default hierarchy is:
 
 1. Prominent failure heading with elapsed time.
-2. Human-readable root cause (for example `PostgreSQL server is busy`).
+2. Human-readable root cause (for example a transient resource-busy conflict).
 3. Failed phase and concise resource/resource type.
 4. Specific error code and status (for example `ServerIsBusy` / `Conflict`).
 5. Recommended recovery action (plus a safe retry command when appropriate).
@@ -420,8 +419,9 @@ permission failures, invalid configuration, invalid deployment templates,
 quota/capacity limits, network/connectivity failures, timeouts, cancellation,
 and unknown failures. It provides matching guidance, for example:
 
-- `ServerIsBusy`: another operation is in progress on the PostgreSQL server;
-  wait for it to complete before retrying.
+- `ServerIsBusy`: legacy/transient resource conflict; wait for the current
+  operation to complete before retrying (PostgreSQL diagnostics remain for
+  compatibility with older deployments but PostgreSQL is retired).
 - Template/configuration errors: fix the template or configuration before
   retrying.
 - Authentication/authorization: repair the Azure session or roles before

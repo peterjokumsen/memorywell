@@ -626,7 +626,7 @@ rm -rf dist/.playwright
 # shared shell port 4200 collision noted below.
 rm -rf dist/.playwright
 env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \
-  --projects=web-dashboard,web-shell,web-chat,ci-dashboard \
+  --projects=web-dashboard,web-shell,web-integrations,ci-dashboard \
   --parallel=1 --skip-nx-cache --output-style=stream
 rm -rf dist/.playwright
 env WEB_E2E_SCREENSHOTS=1 CI=1 pnpm exec nx run-many -t e2e \

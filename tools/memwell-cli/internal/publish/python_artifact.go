@@ -46,11 +46,6 @@ var pythonHosts = map[string]pythonHostSpec{
 		PackageName: "memorywell-bff",
 		ModuleName:  "memorywell_bff",
 	},
-	"workers": {
-		Name:        "workers",
-		PackageName: "memorywell-workers",
-		ModuleName:  "memorywell_workers",
-	},
 }
 
 type pythonArtifact struct {
