@@ -1,6 +1,7 @@
 # ADR 0005: Direct Event Grid to Storage Queue delivery
 
-- Status: accepted — supersedes [ADR 0002](0002-messaging-topology.md)
+- Superseded for target architecture by ADR 0008 (Event Grid/Storage Queue delivery and consumer workers retired). Original decision retained as historical evidence.
+- Original status: accepted — supersedes [ADR 0002](0002-messaging-topology.md)
 - Issues: #341 (delivery), #241 (evaluation), #279 / #237 (cost and wave)
 - Date: 2026-12-23
 

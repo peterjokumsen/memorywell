@@ -1,6 +1,7 @@
 # ADR 0006: Consolidate HTTP into the BFF and retire the standalone API
 
-- Status: accepted — supersedes [ADR 0003](0003-backend-hosting.md)
+- Amended by ADR 0008: BFF consolidation retained; Workers host and SWA-linked/edge-auth assumptions replaced by single API + delegated bearer auth. Original decision retained as historical evidence.
+- Original status: accepted — supersedes [ADR 0003](0003-backend-hosting.md)
 - Issue: #366 (parent #279 cost wave; coordinates #108, #109, #341, #146)
 - Date: 2026-12-23
 
