@@ -121,39 +121,6 @@ async def invites_item(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, lambda r: handlers.item("invites", r))
 
 
-@app.route(route="prompts", methods=["GET", "POST", "OPTIONS"])
-async def prompts_collection(req: func.HttpRequest) -> func.HttpResponse:
-    return await _handle(req, lambda r: handlers.collection("prompts", r))
-
-
-@app.route(route="prompts/generate", methods=["POST", "OPTIONS"])
-async def prompts_generate(req: func.HttpRequest) -> func.HttpResponse:
-    return await _handle(req, handlers.prompts_generate)
-
-
-@app.route(route="prompts/chat", methods=["POST", "OPTIONS"])
-async def prompts_chat(req: func.HttpRequest) -> func.HttpResponse:
-    return await _handle(req, handlers.prompts_chat)
-
-
-@app.route(route="prompts/pending", methods=["GET", "OPTIONS"])
-async def prompts_pending(req: func.HttpRequest) -> func.HttpResponse:
-    return await _handle(req, handlers.prompts_pending)
-
-
-@app.route(
-    route="prompts/{id}",
-    methods=["GET", "PUT", "PATCH", "DELETE", "OPTIONS"],
-)
-async def prompts_item(req: func.HttpRequest) -> func.HttpResponse:
-    request = _request(req)
-    # Azure Functions can resolve the parameterized route ahead of the literal
-    # prompts/pending route; reserve the static GET path at this boundary.
-    if request.method.upper() == "GET" and request.path.rstrip("/").endswith("/prompts/pending"):
-        return _response(await handlers.prompts_pending(request))
-    return _response(await handlers.item("prompts", request))
-
-
 @app.route(route="memories", methods=["GET", "POST", "OPTIONS"])
 async def memories_collection(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, lambda r: handlers.collection("memories", r))
@@ -219,6 +186,11 @@ async def alias_history_item(req: func.HttpRequest) -> func.HttpResponse:
 @app.route(route="review/alias/{flagId}/apply", methods=["POST", "OPTIONS"])
 async def review_alias_apply(req: func.HttpRequest) -> func.HttpResponse:
     return await _handle(req, handlers.review_alias_apply)
+
+
+@app.route(route="review/report", methods=["POST", "OPTIONS"])
+async def review_report(req: func.HttpRequest) -> func.HttpResponse:
+    return await _handle(req, handlers.review_report)
 
 
 @app.route(route="uploads", methods=["POST", "OPTIONS"])

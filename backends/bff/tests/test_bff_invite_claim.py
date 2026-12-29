@@ -5,7 +5,6 @@ from memorywell_bff.authorization import BffAuthorizationService
 from memorywell_bff.crud import BffCrudService
 from memorywell_bff.http import BffCorsPolicy, BffHandlers, BffHttpRequest
 from memorywell_bff.store import InMemoryBffCosmosStore
-from memorywell_core.events import RecordingEventPublisher
 from memorywell_core.invites import InviteClaimService
 from memorywell_core.security import AuthenticatedPrincipal, CorsPolicySettings
 
@@ -56,8 +55,7 @@ async def test_creating_invite_issues_one_time_token_and_claim_uses_it_once() ->
     assert "tokenHash" not in body
     assert "code" not in body
     documents = BffDocumentStore(store)
-    events = RecordingEventPublisher()
-    claims = InviteClaimService(documents, events)
+    claims = InviteClaimService(documents)
     result = await claims.claim_async(invitee(), token, "Nana")
     assert result.succeeded
     assert result.status_code == 200
@@ -69,7 +67,6 @@ async def test_creating_invite_issues_one_time_token_and_claim_uses_it_once() ->
     invitee_doc = next(item for item in contributors if item["userId"] == "user-invitee")
     assert invitee_doc["role"] == "Full Contributor"
     assert invitee_doc["displayAlias"]["c1"] == "Nana"
-    assert any(item.event_type == "invite.claimed" for item in events.events)
     invite = await store.find_async("invites", body["id"], "h1")
     assert invite["status"] == "claimed"
     assert "code" not in invite
@@ -86,8 +83,7 @@ async def test_claim_route_accepts_query_token_with_body_alias_and_handles_error
     created = await crud.collection_async(owner(), "invites", "POST", {}, {"householdId": "h1"})
     token = json.loads(created.body)["token"]
     documents = BffDocumentStore(store)
-    events = RecordingEventPublisher()
-    claims = InviteClaimService(documents, events)
+    claims = InviteClaimService(documents)
     auth = BffAuthorizationService(store)
     from memorywell_bff.instance_owner import BffInstanceOwnerService
     from memorywell_bff.review import BffReviewService
@@ -99,7 +95,6 @@ async def test_claim_route_accepts_query_token_with_body_alias_and_handles_error
         cors=BffCorsPolicy(CorsPolicySettings.from_value("https://family.example")),
         invite_claims=claims,
         session=BffSessionService(auth, BffInstanceOwnerService(store), store),
-        prompts=None,
         uploads=None,
         legacy=None,
         store=store,
@@ -167,9 +162,8 @@ async def test_session_route_returns_server_authoritative_state_and_crud_bad_jso
         crud=BffCrudService(store),
         review=BffReviewService(store, auth),
         cors=BffCorsPolicy(CorsPolicySettings.from_value("https://family.example")),
-        invite_claims=InviteClaimService(BffDocumentStore(store), RecordingEventPublisher()),
+        invite_claims=InviteClaimService(BffDocumentStore(store)),
         session=session,
-        prompts=None,
         uploads=None,
         legacy=None,
         store=store,

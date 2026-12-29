@@ -448,14 +448,9 @@ func TestFunctionAppsUsePythonRuntimeOnFlexConsumptionWithoutSecurityNarrowing(t
 			t.Errorf("%s must not declare invalid FUNCTIONS_WORKER_RUNTIME app setting", relative)
 		}
 	}
-	for _, relative := range []string{
-		"backends/bff/local.settings.json.template",
-		"backends/workers/local.settings.json.template",
-	} {
-		text := readRepoFile(t, relative)
-		if !strings.Contains(text, `"FUNCTIONS_WORKER_RUNTIME": "python"`) {
-			t.Errorf("%s must declare Python local worker runtime", relative)
-		}
+	text := readRepoFile(t, "backends/bff/local.settings.json.template")
+	if !strings.Contains(text, `"FUNCTIONS_WORKER_RUNTIME": "python"`) {
+		t.Error("backends/bff/local.settings.json.template must declare Python local worker runtime")
 	}
 	playwright := readRepoFile(t, "backends/bff/playwright.config.mts")
 	for _, want := range []string{"uv run --project .. --frozen --all-packages --group dev --no-build func start --port 7071", "FUNCTIONS_WORKER_RUNTIME: 'python'"} {

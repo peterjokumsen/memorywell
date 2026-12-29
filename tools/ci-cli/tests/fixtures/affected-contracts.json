@@ -3,9 +3,9 @@
   "cases": [
     {
       "id": "python-core-change-selects-hosts",
-      "description": "Core library changes must select Core, BFF and Workers without selecting Angular apps or tooling.",
+      "description": "Core library changes must select Core, BFF without selecting Angular apps or tooling.",
       "files": ["backends/core/memorywell_core/persistence/memory.py"],
-      "requiredProjects": ["backends-core", "backends-bff", "backends-workers"],
+      "requiredProjects": ["backends-core", "backends-bff"],
       "forbiddenProjects": [
         "web-shell",
         "web-dashboard",
@@ -15,28 +15,34 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "backends-core", "target": "build" },
-        { "project": "backends-core", "target": "lint" },
-        { "project": "backends-core", "target": "test:coverage" },
-        { "project": "backends-bff", "target": "build" },
-        { "project": "backends-bff", "target": "test:coverage" },
-        { "project": "backends-workers", "target": "build" },
-        { "project": "backends-workers", "target": "test:coverage" }
+        {
+          "project": "backends-core",
+          "target": "build"
+        },
+        {
+          "project": "backends-core",
+          "target": "lint"
+        },
+        {
+          "project": "backends-core",
+          "target": "test:coverage"
+        },
+        {
+          "project": "backends-bff",
+          "target": "build"
+        },
+        {
+          "project": "backends-bff",
+          "target": "test:coverage"
+        }
       ]
     },
     {
       "id": "python-bff-only-change-is-isolated-from-workers",
-      "description": "A BFF host change selects BFF, not Core, Workers, Angular apps or tooling.",
+      "description": "A BFF host change selects BFF, not Core, Angular apps or tooling.",
       "files": ["backends/bff/memorywell_bff/application.py"],
       "requiredProjects": ["backends-bff"],
-      "forbiddenProjects": ["backends-core", "backends-workers", "web-shell", "web-dashboard"]
-    },
-    {
-      "id": "python-workers-only-change-is-isolated-from-bff",
-      "description": "A Workers host change selects Workers, not Core, BFF, Angular apps or tooling.",
-      "files": ["backends/workers/memorywell_workers/application.py"],
-      "requiredProjects": ["backends-workers"],
-      "forbiddenProjects": ["backends-core", "backends-bff", "web-shell", "web-dashboard"]
+      "forbiddenProjects": ["backends-core", "web-shell", "web-dashboard"]
     },
     {
       "id": "shared-ts-api-client-reaches-angular-consumers",
@@ -54,14 +60,7 @@
         "web-admin",
         "web-admin-invite-claim"
       ],
-      "forbiddenProjects": [
-        "backends-bff",
-        "backends-workers",
-        "backends-core",
-        "memwell-cli",
-        "ci-cli",
-        "infra"
-      ]
+      "forbiddenProjects": ["backends-bff", "backends-core", "memwell-cli", "ci-cli", "infra"]
     },
     {
       "id": "web-dashboard-leaf-change",
@@ -70,7 +69,6 @@
       "requiredProjects": ["web-dashboard"],
       "forbiddenProjects": [
         "backends-bff",
-        "backends-workers",
         "backends-core",
         "web-shell",
         "web-timeline",
@@ -78,9 +76,18 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "web-dashboard", "target": "test:coverage" },
-        { "project": "web-dashboard", "target": "e2e" }
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "test:coverage"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "e2e"
+        }
       ]
     },
     {
@@ -91,7 +98,6 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "memwell-cli",
@@ -99,8 +105,14 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "ci-dashboard", "target": "build" },
-        { "project": "ci-dashboard", "target": "test:coverage" }
+        {
+          "project": "ci-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "ci-dashboard",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -111,14 +123,19 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "memwell-cli", "target": "build" },
-        { "project": "ci-dashboard", "target": "build" }
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        },
+        {
+          "project": "ci-dashboard",
+          "target": "build"
+        }
       ]
     },
     {
@@ -129,14 +146,19 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "memwell-cli", "target": "build" },
-        { "project": "ci-dashboard", "target": "build" }
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        },
+        {
+          "project": "ci-dashboard",
+          "target": "build"
+        }
       ]
     },
     {
@@ -147,7 +169,6 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "memwell-cli",
@@ -155,8 +176,14 @@
         "infra"
       ],
       "requiredTasks": [
-        { "project": "ci-dashboard", "target": "build" },
-        { "project": "ci-dashboard", "target": "test:coverage" }
+        {
+          "project": "ci-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "ci-dashboard",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -173,17 +200,28 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "ci-cli",
         "memwell-cli"
       ],
       "requiredTasks": [
-        { "project": "infra", "target": "build" },
-        { "project": "infra", "target": "lint" },
-        { "project": "infra", "target": "format:check" },
-        { "project": "memwell-cli", "target": "build" }
+        {
+          "project": "infra",
+          "target": "build"
+        },
+        {
+          "project": "infra",
+          "target": "lint"
+        },
+        {
+          "project": "infra",
+          "target": "format:check"
+        },
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        }
       ]
     },
     {
@@ -196,13 +234,21 @@
         "web-dashboard",
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "memwell-cli", "target": "build" },
-        { "project": "memwell-cli", "target": "test:coverage" },
-        { "project": "infra", "target": "build" }
+        {
+          "project": "memwell-cli",
+          "target": "build"
+        },
+        {
+          "project": "memwell-cli",
+          "target": "test:coverage"
+        },
+        {
+          "project": "infra",
+          "target": "build"
+        }
       ]
     },
     {
@@ -217,18 +263,20 @@
         "web-shell",
         "web-dashboard"
       ],
-      "forbiddenProjects": [
-        "backends-bff",
-        "backends-workers",
-        "backends-core",
-        "memwell-cli",
-        "ci-cli",
-        "infra"
-      ],
+      "forbiddenProjects": ["backends-bff", "backends-core", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
-        { "project": "@memorywell/web-plugin", "target": "test:coverage" },
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "web-dashboard", "target": "test:coverage" }
+        {
+          "project": "@memorywell/web-plugin",
+          "target": "test:coverage"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "web-dashboard",
+          "target": "test:coverage"
+        }
       ]
     },
     {
@@ -239,17 +287,28 @@
       "forbiddenProjects": [
         "backends-bff",
         "backends-core",
-        "backends-workers",
         "web-shell",
         "web-dashboard",
         "memwell-cli",
         "ci-cli"
       ],
       "requiredTasks": [
-        { "project": "@memorywell/nx-bicep", "target": "test:coverage" },
-        { "project": "infra", "target": "build" },
-        { "project": "infra", "target": "lint" },
-        { "project": "infra", "target": "format:check" }
+        {
+          "project": "@memorywell/nx-bicep",
+          "target": "test:coverage"
+        },
+        {
+          "project": "infra",
+          "target": "build"
+        },
+        {
+          "project": "infra",
+          "target": "lint"
+        },
+        {
+          "project": "infra",
+          "target": "format:check"
+        }
       ]
     },
     {
@@ -264,56 +323,79 @@
         "@memorywell/web-plugin",
         "ci-dashboard"
       ],
-      "forbiddenProjects": [
-        "backends-bff",
-        "backends-workers",
-        "backends-core",
-        "memwell-cli",
-        "ci-cli",
-        "infra"
-      ],
+      "forbiddenProjects": ["backends-bff", "backends-core", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
-        { "project": "web-dashboard", "target": "build" },
-        { "project": "ts-lib-api-client", "target": "test:coverage" },
-        { "project": "@memorywell/web-plugin", "target": "test:coverage" }
+        {
+          "project": "web-dashboard",
+          "target": "build"
+        },
+        {
+          "project": "ts-lib-api-client",
+          "target": "test:coverage"
+        },
+        {
+          "project": "@memorywell/web-plugin",
+          "target": "test:coverage"
+        }
       ]
     },
     {
       "id": "shared-python-toolchain-pin-selection",
       "description": "The pinned Python toolchain version selects all backend Python projects without selecting web, Go or Bicep projects.",
       "files": [".github/toolchains/python-version"],
-      "requiredProjects": ["backends-core", "backends-bff", "backends-workers", "ci-cli"],
+      "requiredProjects": ["backends-core", "backends-bff", "ci-cli"],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-core", "target": "lint" },
-        { "project": "backends-bff", "target": "test:coverage" },
-        { "project": "backends-workers", "target": "test:coverage" },
-        { "project": "ci-cli", "target": "lint" }
+        {
+          "project": "backends-core",
+          "target": "lint"
+        },
+        {
+          "project": "backends-bff",
+          "target": "test:coverage"
+        },
+        {
+          "project": "ci-cli",
+          "target": "lint"
+        }
       ]
     },
     {
       "id": "python-backend-config-selects-backend-targets",
       "description": "Shared uv/tooling configuration changes select all backend Python projects without selecting unrelated languages.",
       "files": [".github/toolchains/uv-version"],
-      "requiredProjects": ["backends-bff", "backends-core", "backends-workers"],
+      "requiredProjects": ["backends-bff", "backends-core"],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "ci-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-bff", "target": "format:check" },
-        { "project": "backends-core", "target": "format:check" },
-        { "project": "backends-workers", "target": "format:check" }
+        {
+          "project": "backends-bff",
+          "target": "format:check"
+        },
+        {
+          "project": "backends-core",
+          "target": "format:check"
+        }
       ]
     },
     {
       "id": "shared-python-lint-toolchain-selects-python-lint-targets",
       "description": "Ruff version changes select Python backend and ci-cli lint targets without selecting unrelated languages.",
       "files": [".github/toolchains/ruff-version"],
-      "requiredProjects": ["backends-bff", "backends-core", "backends-workers", "ci-cli"],
+      "requiredProjects": ["backends-bff", "backends-core", "ci-cli"],
       "forbiddenProjects": ["web-shell", "web-dashboard", "memwell-cli", "infra"],
       "requiredTasks": [
-        { "project": "backends-core", "target": "lint" },
-        { "project": "backends-bff", "target": "lint" },
-        { "project": "backends-workers", "target": "lint" },
-        { "project": "ci-cli", "target": "lint" }
+        {
+          "project": "backends-core",
+          "target": "lint"
+        },
+        {
+          "project": "backends-bff",
+          "target": "lint"
+        },
+        {
+          "project": "ci-cli",
+          "target": "lint"
+        }
       ]
     },
     {

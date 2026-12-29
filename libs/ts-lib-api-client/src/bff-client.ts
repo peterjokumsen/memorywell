@@ -14,7 +14,6 @@ export const BFF_ENTITIES = [
   'chronicles',
   'contributors',
   'invites',
-  'prompts',
   'memories',
   'transcripts',
   'flags',

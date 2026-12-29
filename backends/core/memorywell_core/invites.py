@@ -16,13 +16,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
+from .alias_rules import normalize_display_aliases, validate_alias
 from .json_util import read_string
 from .persistence.uuid5 import Uuid5
 from .security import AuthenticatedPrincipal, MemoryWellRole
 from .time_util import iso, utc_now
 
 if TYPE_CHECKING:
-    from .events.domain import IEventPublisher
     from .persistence.documents import IDocumentStore
 
 INVALID_TOKEN_MESSAGE = "Invalid invite token."
@@ -165,21 +165,7 @@ class _ClaimWriteOutcome:
     updated_invite: dict[str, Any]
 
 
-def _normalize_aliases(token: Any) -> dict[str, str]:
-    result: dict[str, str] = {}
-    if isinstance(token, str):
-        alias = token.strip()
-        if alias:
-            result["*"] = alias
-        return result
-    if isinstance(token, Mapping):
-        for key, value in token.items():
-            if not isinstance(value, str):
-                continue
-            alias = value.strip()
-            if alias:
-                result[str(key)] = alias
-    return result
+_normalize_aliases = normalize_display_aliases
 
 
 def _is_deleted(document: Mapping[str, Any] | None) -> bool:
@@ -218,13 +204,11 @@ class InviteClaimService:
     def __init__(
         self,
         documents: IDocumentStore,
-        events: IEventPublisher,
         rate_limiter: InviteClaimRateLimiter | None = None,
         logger: logging.Logger | None = None,
         time_provider: Callable[[], datetime] | None = None,
     ) -> None:
         self._documents = documents
-        self._events = events
         self._rate_limiter = rate_limiter or InviteClaimRateLimiter()
         self._logger = logger
         self._time_provider = time_provider or utc_now
@@ -339,7 +323,6 @@ class InviteClaimService:
                 outcome.contributor_id,
                 role.display_name,
             )
-        await self._publish_events(context, outcome.contributor_id, existing_contributor)
         return InviteClaimResult(
             200,
             document=self._build_response_document(outcome.updated_invite, selected_alias),
@@ -389,9 +372,7 @@ class InviteClaimService:
         excluded: dict[str, Any] | None,
     ) -> InviteClaimResult | None:
         existing_aliases = self._collect_aliases(contributors, excluded)
-        from .agents.guardian import Guardian
-
-        ok, reason = Guardian.validate_alias(selected_alias, existing_aliases)
+        ok, reason = validate_alias(selected_alias, existing_aliases)
         if ok:
             return None
         if reason in {"not-unique", "conflict"}:
@@ -513,7 +494,6 @@ class InviteClaimService:
         contributor["role"] = context.role.display_name
         self._apply_relation(contributor, invite)
         self._apply_aliases(contributor, context)
-        self._apply_cadence(contributor, context)
         contributor["updatedAt"] = context.now_iso
         return contributor
 
@@ -529,7 +509,6 @@ class InviteClaimService:
             ),
             "householdId": context.household_id,
             "createdAt": context.now_iso,
-            "cadence": "monthly",
             "status": "active",
         }
 
@@ -560,16 +539,6 @@ class InviteClaimService:
             aliases[chronicle_id] = context.selected_alias
         aliases["*"] = context.selected_alias
         contributor["displayAlias"] = aliases
-
-    @staticmethod
-    def _apply_cadence(contributor: dict[str, Any], context: _ClaimContext) -> None:
-        if not isinstance(contributor.get("promptCadence"), dict):
-            default_cadence = contributor.get("cadence")
-            if not isinstance(default_cadence, str):
-                default_cadence = "monthly"
-            contributor["promptCadence"] = dict.fromkeys(context.chronicle_ids, default_cadence)
-        if not (read_string(contributor, "cadence") or "").strip():
-            contributor["cadence"] = "monthly"
 
     @staticmethod
     def _build_claimed_invite(
@@ -705,68 +674,6 @@ class InviteClaimService:
                     self._log_error(f"invite claim rollback step {step} failed", error)
                     return False
         return False
-
-    async def _publish_events(
-        self,
-        context: _ClaimContext,
-        contributor_id: str,
-        existing_contributor: dict[str, Any] | None,
-    ) -> None:
-        existing_aliases = _normalize_aliases(
-            existing_contributor.get("displayAlias") if existing_contributor is not None else None
-        )
-        from .events.domain import DomainEvent
-
-        invite_claimed = DomainEvent(
-            "invite.claimed",
-            f"invites/{context.invite_id}",
-            {
-                "invite_id": context.invite_id,
-                "household_id": context.household_id,
-                "contributor_id": contributor_id,
-                "role": context.role.display_name,
-                "claimed_by": context.principal.user_id,
-                "claimed_at": context.now_iso,
-            },
-            id=str(Uuid5.create(f"invite.claimed|{context.invite_id}")),
-            time=context.now,
-        )
-        targets = context.chronicle_ids or ["*"]
-        try:
-            await self._events.publish_async(invite_claimed)
-            for chronicle_id in targets:
-                previous = existing_aliases.get(chronicle_id)
-                if previous is None:
-                    previous = existing_aliases.get("*")
-                data: dict[str, Any] = {
-                    "contributor_id": contributor_id,
-                    "display_alias": context.selected_alias,
-                    "household_id": context.household_id,
-                    "invite_id": context.invite_id,
-                }
-                if previous is not None:
-                    data["previous_alias"] = previous
-                if chronicle_id == "*":
-                    subject = f"contributors/{contributor_id}/aliases"
-                else:
-                    data["chronicle_id"] = chronicle_id
-                    subject = f"contributors/{contributor_id}/aliases/{chronicle_id}"
-                await self._events.publish_async(
-                    DomainEvent(
-                        "alias.updated",
-                        subject,
-                        data,
-                        id=str(
-                            Uuid5.create(f"alias.updated|invite|{context.invite_id}|{chronicle_id}")
-                        ),
-                        time=context.now,
-                    )
-                )
-        except Exception as error:
-            self._log_error(
-                f"invite claim event publication failed invite={context.invite_id}",
-                error,
-            )
 
     def _log_warning(self, message: str, *args: object) -> None:
         if self._logger is not None:

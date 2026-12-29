@@ -2,13 +2,11 @@ asgiref==3.14.0
 azure-core-tracing-opentelemetry==1.0.0b13
 azure-core==1.41.0
 azure-cosmos==4.17.2
-azure-eventgrid==4.22.1
 azure-functions==1.26.0
 azure-identity==1.27.1
 azure-monitor-opentelemetry-exporter==1.0.0b61
 azure-monitor-opentelemetry==1.8.13
 azure-storage-blob==12.31.1
-azure-storage-queue==12.18.2
 certifi==2026.11.20
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
 charset-normalizer==3.5.3
@@ -48,15 +46,12 @@ packaging==26.4
 pillow==12.3.0
 protobuf==7.37.1
 psutil==7.2.2
-psycopg-binary==3.3.11 ; implementation_name != 'pypy'
-psycopg==3.3.11
 pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
 pyjwt==2.15.1
 pywin32==312 ; sys_platform == 'win32'
 requests-oauthlib==2.0.0
 requests==2.34.2
 typing-extensions==4.16.0
-tzdata==2026.6 ; sys_platform == 'win32'
 urllib3==2.8.1
 werkzeug==3.1.9
 wrapt==2.5.2

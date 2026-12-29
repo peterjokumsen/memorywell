@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 def test_repository_routes_openapi_and_ts_client_policy_pass() -> None:
     assert validate_routes(ROOT) == []
-    assert len(ROUTE_TABLE) == 31
+    assert len(ROUTE_TABLE) == 27
     assert is_kebab_case_route("alias-history")
     assert not is_kebab_case_route("aliasHistory")
     assert route_is_valid("memories/chronicle/{chronicleId}")

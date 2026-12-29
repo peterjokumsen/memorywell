@@ -9,6 +9,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from memorywell_core.alias_rules import normalize_display_aliases
 from memorywell_core.persistence import Uuid5
 from memorywell_core.security import AuthenticatedPrincipal
 
@@ -16,23 +17,10 @@ from .authorization import BffAuthorizationService
 from .models import BffResult, read_string, utc_now_string
 
 _ROLLBACK_ATTEMPTS = 3
+_NOT_FOUND = "Not found"
 
 
-def _normalize_display_alias(token: Any) -> dict[str, str]:
-    aliases: dict[str, str] = {}
-    if isinstance(token, str):
-        alias = token.strip()
-        if alias:
-            aliases["*"] = alias
-        return aliases
-    if isinstance(token, dict):
-        for key, value in token.items():
-            if not isinstance(value, str):
-                continue
-            alias = value.strip()
-            if alias:
-                aliases[str(key)] = alias
-    return aliases
+_normalize_display_alias = normalize_display_aliases
 
 
 class BffReviewService:
@@ -47,6 +35,75 @@ class BffReviewService:
         self._logger = logger
         self._apply_locks: dict[str, asyncio.Lock] = {}
 
+    async def report_async(
+        self, principal: AuthenticatedPrincipal | None, raw_body: str
+    ) -> BffResult:
+        if not self._store.is_configured:
+            return BffResult.text(503, "Cosmos not configured")
+        if principal is None:
+            return BffResult.text(401, "Unauthorized")
+        parsed = self._parse_report_body(raw_body)
+        if isinstance(parsed, BffResult):
+            return parsed
+        memory_id, reason = parsed
+        memory = await self._store.find_async("memories", memory_id, None)
+        if memory is None or memory.get("isDeleted") is True:
+            return BffResult.text(404, _NOT_FOUND)
+        authorization = self._authorization.request_scope()
+        decision = await authorization.authorize_async(principal, "memories", "GET", None, memory)
+        if not decision.allowed:
+            return BffResult.text(decision.status_code, decision.message)
+        return await self._persist_report_async(principal, memory, memory_id, reason)
+
+    @staticmethod
+    def _parse_report_body(raw_body: str) -> tuple[str, str] | BffResult:
+        try:
+            payload = json.loads(raw_body) if raw_body.strip() else None
+        except json.JSONDecodeError:
+            return BffResult.text(400, "Invalid request body")
+        if not isinstance(payload, dict):
+            return BffResult.text(400, "Invalid request body")
+        memory_id = read_string(payload, "memoryId")
+        reason = read_string(payload, "reason")
+        if not memory_id or not memory_id.strip() or not reason or not reason.strip():
+            return BffResult.text(422, "memoryId and reason are required")
+        if len(reason.strip()) > 500:
+            return BffResult.text(422, "reason is too long")
+        return memory_id.strip(), reason.strip()
+
+    async def _persist_report_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        memory: dict[str, Any],
+        memory_id: str,
+        reason: str,
+    ) -> BffResult:
+        chronicle_id = read_string(memory, "chronicleId") or ""
+        flag_id = str(Uuid5.create(f"flag|human|{memory_id}|{principal.user_id}"))
+        existing = await self._store.find_async("flags", flag_id, chronicle_id or None)
+        if existing is not None:
+            return BffResult.json_result(200, json.dumps(existing, separators=(",", ":")))
+        content = memory.get("text") or memory.get("body") or ""
+        flag = {
+            "id": flag_id,
+            "householdId": read_string(memory, "householdId"),
+            "chronicleId": chronicle_id,
+            "contributorId": read_string(memory, "contributorId"),
+            "memoryId": memory_id,
+            "type": "memory",
+            "status": "pending",
+            "reason": f"Human report: {reason}",
+            "score": 0,
+            "reportedBy": principal.user_id,
+            "authorAlias": read_string(memory, "authorAlias")
+            or read_string(memory, "aliasAtWriteTime")
+            or "",
+            "contentPreview": content[:160] if isinstance(content, str) else "",
+            "timestamp": utc_now_string(),
+        }
+        await self._store.upsert_async("flags", flag)
+        return BffResult.json_result(201, json.dumps(flag, separators=(",", ":")))
+
     async def apply_alias_async(
         self, principal: AuthenticatedPrincipal | None, flag_id: str
     ) -> BffResult:
@@ -59,7 +116,7 @@ class BffReviewService:
         authorization = self._authorization.request_scope()
         flag = await self._store.find_async("flags", flag_id, None)
         if flag is None:
-            return BffResult.text(404, "Not found")
+            return BffResult.text(404, _NOT_FOUND)
         household_id = await self._resolve_household_id_async(flag)
         decision = await authorization.authorize_async(
             principal, "flags", "POST", household_id, flag
@@ -93,7 +150,7 @@ class BffReviewService:
     ) -> BffResult:
         flag = await self._store.find_async("flags", flag_id, None)
         if flag is None:
-            return BffResult.text(404, "Not found")
+            return BffResult.text(404, _NOT_FOUND)
         status = self._read_alias_status(flag)
         if status == "approved":
             return BffResult.json_result(200, json.dumps(flag, separators=(",", ":")))

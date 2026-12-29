@@ -122,8 +122,6 @@ class ComplexityPolicyTests(unittest.TestCase):
                 "backends/core/tests",
                 "backends/bff/memorywell_bff",
                 "backends/bff/tests",
-                "backends/workers/memorywell_workers",
-                "backends/workers/tests",
             ),
         )
         self.assertEqual(

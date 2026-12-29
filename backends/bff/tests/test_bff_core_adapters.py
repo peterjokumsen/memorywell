@@ -107,12 +107,12 @@ class _FakeClient:
 async def test_store_create_if_absent_defaults_and_in_memory_duplicates() -> None:
     defaults = _DefaultsStore()
     document = {"id": "p1", "chronicleId": "c1"}
-    assert await defaults.create_if_absent_async("prompts", document)
-    assert not await defaults.create_if_absent_async("prompts", document)
+    assert await defaults.create_if_absent_async("flags", document)
+    assert not await defaults.create_if_absent_async("flags", document)
 
     memory_store = InMemoryBffCosmosStore()
-    assert await memory_store.create_if_absent_async("prompts", document)
-    assert not await memory_store.create_if_absent_async("prompts", document)
+    assert await memory_store.create_if_absent_async("flags", document)
+    assert not await memory_store.create_if_absent_async("flags", document)
 
 
 async def test_cosmos_entity_store_create_if_absent_handles_success_and_conflicts() -> None:

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class BackendPackagingTests(unittest.TestCase):
     def test_committed_requirements_match_lock_closure_and_are_pinned(self):
-        for host in ("bff", "workers"):
+        for host in ("bff",):
             path = ROOT / "backends" / host / "requirements.txt"
             parsed = backend_packaging.parse_requirements(path)
             expected = backend_packaging.dependency_closure(
@@ -77,7 +77,6 @@ class BackendPackagingTests(unittest.TestCase):
             root = Path(tmp)
             for relative in (
                 "backends/bff",
-                "backends/workers",
                 "backends/core",
                 "backends/uv.lock",
                 ".github/toolchains/python-version",

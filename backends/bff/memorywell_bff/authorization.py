@@ -395,7 +395,7 @@ class BffAuthorizationService:
             }
         if entity in {_HOUSEHOLDS, _CHRONICLES, _CONTRIBUTORS, "invites"}:
             return role is MemoryWellRole.OWNER
-        if entity in {"memories", "transcripts", "prompts", "aliasHistory", "uploads"}:
+        if entity in {"memories", "transcripts", "aliasHistory", "uploads"}:
             return role in {MemoryWellRole.OWNER, MemoryWellRole.FULL_CONTRIBUTOR}
         return False
 

@@ -19,7 +19,6 @@ _ENTITIES = (
     ("chronicles", ("name", "householdId")),
     ("contributors", ("name", "householdId")),
     ("invites", ("householdId",)),
-    ("prompts", ("chronicleId",)),
     ("memories", ("chronicleId",)),
     ("transcripts", ("chronicleId",)),
     ("flags", ("chronicleId",)),
@@ -175,6 +174,36 @@ def _add_review_alias(paths: dict[str, Any]) -> None:
     }
 
 
+def _add_review_report(paths: dict[str, Any]) -> None:
+    paths["/api/review/report"] = {
+        "post": {
+            "requestBody": {
+                "required": True,
+                "content": {
+                    APPLICATION_JSON: {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "memoryId": {"type": "string"},
+                                "reason": {"type": "string"},
+                            },
+                            "required": ["memoryId", "reason"],
+                        }
+                    }
+                },
+            },
+            "responses": _responses(
+                ("201", "Created"),
+                ("400", _BAD_REQUEST),
+                ("401", _UNAUTHORIZED),
+                ("403", _FORBIDDEN),
+                ("404", _NOT_FOUND),
+            ),
+        },
+        "options": {"responses": _responses(("204", _NO_CONTENT))},
+    }
+
+
 def _add_session(paths: dict[str, Any]) -> None:
     paths["/api/session"] = {
         "get": {
@@ -238,48 +267,6 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
     paths["/api/ready"] = {
         "get": {"responses": _responses(("200", "OK"))},
     }
-    paths["/api/prompts/generate"] = {
-        "post": {
-            "requestBody": {
-                "required": True,
-                "content": {
-                    APPLICATION_JSON: {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "chronicle_id": {"type": "string"},
-                                "contributor_id": {"type": "string"},
-                                "alias": {"type": "string"},
-                                "persona": {"type": "string"},
-                                "mode": {"type": "string"},
-                                "memories": {
-                                    "type": "array",
-                                    "items": {"type": "string"},
-                                },
-                                "new_memory": {"type": "string"},
-                                "household_id": {"type": "string"},
-                            },
-                            "required": [
-                                "chronicle_id",
-                                "contributor_id",
-                                "alias",
-                            ],
-                        }
-                    }
-                },
-            },
-            "responses": _responses(
-                ("200", "OK"),
-                ("400", _BAD_REQUEST),
-                ("401", _UNAUTHORIZED),
-                ("403", _FORBIDDEN),
-                ("422", _UNPROCESSABLE_ENTITY),
-                ("429", _TOO_MANY_REQUESTS),
-            ),
-        },
-        "options": {"responses": _responses(("204", _NO_CONTENT))},
-    }
-    _add_prompt_chat_operations(paths)
     paths["/api/uploads"] = {
         "post": {
             "requestBody": {
@@ -344,56 +331,6 @@ def _add_agent_operations(paths: dict[str, Any]) -> None:
         "options": {"responses": _responses(("204", _NO_CONTENT))},
     }
     _add_legacy_memory_operations(paths)
-
-
-def _add_prompt_chat_operations(paths: dict[str, Any]) -> None:
-    paths["/api/prompts/chat"] = {
-        "post": {
-            "requestBody": {
-                "required": True,
-                "content": {
-                    APPLICATION_JSON: {
-                        "schema": {
-                            "type": "object",
-                            "properties": {
-                                "chronicleId": {"type": "string"},
-                                "contributorId": {"type": "string"},
-                                "message": {"type": "string"},
-                                "persona": {"type": "string"},
-                            },
-                            "required": ["chronicleId", "contributorId", "message"],
-                        }
-                    }
-                },
-            },
-            "responses": _responses(
-                ("200", "OK"),
-                ("400", _BAD_REQUEST),
-                ("401", _UNAUTHORIZED),
-                ("403", _FORBIDDEN),
-                ("422", _UNPROCESSABLE_ENTITY),
-                ("429", _TOO_MANY_REQUESTS),
-                ("503", _SERVICE_UNAVAILABLE),
-            ),
-        },
-        "options": {"responses": _responses(("204", _NO_CONTENT))},
-    }
-    paths["/api/prompts/pending"] = {
-        "get": {
-            "parameters": [
-                _query_parameter("chronicleId"),
-                _query_parameter("contributorId"),
-            ],
-            "responses": _responses(
-                ("200", "OK"),
-                ("400", _BAD_REQUEST),
-                ("401", _UNAUTHORIZED),
-                ("403", _FORBIDDEN),
-                ("503", _SERVICE_UNAVAILABLE),
-            ),
-        },
-        "options": {"responses": _responses(("204", _NO_CONTENT))},
-    }
 
 
 def _add_legacy_memory_operations(paths: dict[str, Any]) -> None:
@@ -466,6 +403,7 @@ class OpenApiContract:
         _entity_paths(paths, schemas)
         _add_invite_claim(paths)
         _add_review_alias(paths)
+        _add_review_report(paths)
         _add_session(paths)
         _add_agent_operations(paths)
         schemas["Session"] = _session_schema()

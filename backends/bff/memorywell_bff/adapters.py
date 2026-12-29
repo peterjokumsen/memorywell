@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from memorywell_core.persistence import MemoryDocument
+if TYPE_CHECKING:
+    from memorywell_core.persistence import MemoryDocument
 
 from .store import BffCosmosStoreDefaults, CosmosEntityStore, InMemoryBffCosmosStore
 
@@ -15,6 +16,8 @@ class BffMemoryStore:
         self._store = store
 
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
+        from memorywell_core.persistence import MemoryDocument
+
         document = memory.to_dict()
         await self._store.upsert_async("memories", document)
         return MemoryDocument.from_dict(document)
@@ -25,6 +28,8 @@ class BffMemoryStore:
         chronicle_id: str,
         updates: Mapping[str, Any],
     ) -> MemoryDocument | None:
+        from memorywell_core.persistence import MemoryDocument
+
         def mutate(document: dict[str, Any]) -> dict[str, Any]:
             document.update(updates)
             return document
@@ -35,10 +40,14 @@ class BffMemoryStore:
         return MemoryDocument.from_dict(document) if document is not None else None
 
     async def get_async(self, memory_id: str, chronicle_id: str | None) -> MemoryDocument | None:
+        from memorywell_core.persistence import MemoryDocument
+
         document = await self._store.find_async("memories", memory_id, chronicle_id)
         return MemoryDocument.from_dict(document) if document is not None else None
 
     async def list_async(self, chronicle_id: str) -> list[MemoryDocument]:
+        from memorywell_core.persistence import MemoryDocument
+
         documents = await self._store.list_async("memories", {"chronicleId": chronicle_id})
         memories = []
         for document in documents:

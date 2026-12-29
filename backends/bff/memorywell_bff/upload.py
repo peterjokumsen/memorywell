@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from memorywell_core.errors import InvalidOperationError
-from memorywell_core.events import DomainEvent, IEventPublisher
 from memorywell_core.media import (
     MediaKind,
     MediaStorageService,
@@ -17,7 +16,6 @@ from memorywell_core.media import (
     StoredMedia,
     validate_media_upload,
 )
-from memorywell_core.persistence import Uuid5
 from memorywell_core.security import AuthenticatedPrincipal
 
 from .authorization import BffAuthorizationService
@@ -152,12 +150,10 @@ class BffMultipartParser:
 class BffUploadService:
     def __init__(
         self,
-        event_publisher: IEventPublisher,
         authorization: BffAuthorizationService,
         media_storage: MediaStorageService | None = None,
         store: Any | None = None,
     ) -> None:
-        self._event_publisher = event_publisher
         self._authorization = authorization
         self._media_storage = media_storage
         self._store = store
@@ -213,12 +209,7 @@ class BffUploadService:
         link_error = await self._link_memory_or_error(stored, memory_id, chronicle_id, household_id)
         if link_error is not None:
             return link_error
-        if stored.descriptor.kind is MediaKind.PHOTO:
-            return _json_result(200, self._response_payload(stored, status="stored"))
-        event_id = await self._publish_voice_event(
-            stored, memory_id, chronicle_id, household_id, decision
-        )
-        return _json_result(200, self._response_payload(stored, status="queued", event_id=event_id))
+        return _json_result(200, self._response_payload(stored, status="stored"))
 
     async def _authorize_scope(
         self,
@@ -287,52 +278,6 @@ class BffUploadService:
             },
         )
 
-    async def _publish_voice_event(
-        self,
-        stored: StoredMedia,
-        memory_id: str,
-        chronicle_id: str | None,
-        household_id: str | None,
-        decision: dict[str, Any],
-    ) -> str:
-        descriptor = stored.descriptor
-        event_id = str(Uuid5.create(f"voice.received|{memory_id}|{descriptor.content_hash}"))
-        await self._event_publisher.publish_async(
-            DomainEvent(
-                "voice.received",
-                f"uploads/{memory_id}",
-                {
-                    "memory_id": memory_id,
-                    "household_id": decision.get("household_id") or household_id,
-                    "chronicle_id": chronicle_id,
-                    "contributor_id": decision.get("contributor_id"),
-                    "filename": descriptor.original_filename,
-                    "size": descriptor.size,
-                    "content_type": descriptor.content_type,
-                    "media_kind": descriptor.kind.value,
-                    "container": descriptor.container,
-                    "blob_name": descriptor.blob_name,
-                    "content_hash": descriptor.content_hash,
-                },
-                id=event_id,
-            )
-        )
-        return event_id
-
-    @staticmethod
-    def _media_document(stored: StoredMedia) -> dict[str, Any]:
-        descriptor = stored.descriptor
-        document: dict[str, Any] = {
-            "container": descriptor.container,
-            "blobName": descriptor.blob_name,
-            "contentHash": descriptor.content_hash,
-            "contentType": descriptor.content_type,
-            "size": descriptor.size,
-            "filename": descriptor.original_filename,
-            "derived": dict(stored.derived_blobs),
-        }
-        return document
-
     async def _link_memory_or_error(
         self,
         stored: StoredMedia,
@@ -382,6 +327,22 @@ class BffUploadService:
             apply_media,
         )
         return linked is not None
+
+    @staticmethod
+    def _media_document(stored: StoredMedia) -> dict[str, Any]:
+        descriptor = stored.descriptor
+        document: dict[str, Any] = {
+            "container": descriptor.container,
+            "blobName": descriptor.blob_name,
+            "contentType": descriptor.content_type,
+            "contentHash": descriptor.content_hash,
+            "originalFilename": descriptor.original_filename,
+            "size": descriptor.size,
+            "kind": descriptor.kind.value,
+        }
+        if stored.derived_blobs:
+            document["derived"] = dict(stored.derived_blobs)
+        return document
 
     @staticmethod
     def _response_payload(
