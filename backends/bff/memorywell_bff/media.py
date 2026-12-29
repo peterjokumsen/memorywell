@@ -41,9 +41,8 @@ class BffMediaService:
         memory = await self._store.find_async("memories", memory_id, query.get("chronicleId"))
         if memory is None or is_deleted(memory):
             return _error(404, _NOT_FOUND)
-        decision = await self._authorization.authorize_async(
-            principal, "memories", "GET", None, memory
-        )
+        authorization = self._authorization.request_scope()
+        decision = await authorization.authorize_async(principal, "memories", "GET", None, memory)
         if not decision.allowed:
             return _error(decision.status_code, decision.message)
         selection = self._select_media(memory, query)

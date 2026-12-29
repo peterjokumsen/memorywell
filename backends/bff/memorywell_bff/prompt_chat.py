@@ -366,7 +366,8 @@ class BffPromptChatService:
         household_id = read_string(chronicle, "householdId")
         if not household_id or not household_id.strip():
             return _json_error(403, "Forbidden")
-        memberships = await self._authorization.resolve_memberships_async(principal)
+        authorization = self._authorization.request_scope()
+        memberships = await authorization.resolve_memberships_async(principal)
         membership = next((item for item in memberships if item.household_id == household_id), None)
         if membership is None or membership.role not in _ALLOWED_ROLES:
             return _json_error(403, "Forbidden")

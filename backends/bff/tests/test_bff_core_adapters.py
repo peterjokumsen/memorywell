@@ -75,6 +75,9 @@ class _FakeContainer:
         self.error = None
         self.docs: dict[str, dict] = {}
 
+    def read(self):
+        return {"id": "container"}
+
     def create_item(self, *, body):
         if self.error is not None:
             raise self.error
@@ -89,7 +92,7 @@ class _FakeDatabase:
     def __init__(self, container: _FakeContainer) -> None:
         self.container = container
 
-    def create_container_if_not_exists(self, *, id, partition_key):
+    def get_container_client(self, container_id):
         return self.container
 
 
@@ -97,7 +100,7 @@ class _FakeClient:
     def __init__(self, container: _FakeContainer) -> None:
         self.container = container
 
-    def create_database_if_not_exists(self, *, id):
+    def get_database_client(self, database_id):
         return _FakeDatabase(self.container)
 
 

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol, runtime_checkable
 
 from azure.core import MatchConditions
-from azure.cosmos import CosmosClient, PartitionKey
+from azure.cosmos import CosmosClient
 from azure.cosmos.documents import ConnectionMode
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
@@ -387,6 +387,9 @@ class CosmosDocumentStore:
     def __init__(self, settings: Settings | Mapping[str, str | None] | None) -> None:
         self._client = CosmosConfiguration.create_client(settings)
         self._database_name = CosmosConfiguration.database_name(settings)
+        self._database: Any | None = None
+        self._containers: dict[str, Any] = {}
+        self._container_lock = threading.Lock()
 
     @property
     def is_configured(self) -> bool:
@@ -398,21 +401,29 @@ class CosmosDocumentStore:
         return self._client
 
     async def _get_container(self, container_name: str) -> Any:
-        client = self._require_client()
-        partition_path = DocumentContainers.PARTITION_KEYS.get(container_name)
-        if partition_path is None:
+        self._require_client()
+        if container_name not in DocumentContainers.PARTITION_KEYS:
             raise ValueError(f"Unknown container: {container_name}")
-        return await asyncio.to_thread(
-            self._resolve_container, client, container_name, partition_path
-        )
+        return await asyncio.to_thread(self._resolve_container, container_name)
 
-    def _resolve_container(
-        self, client: CosmosClient, container_name: str, partition_path: str
-    ) -> Any:
-        database = client.create_database_if_not_exists(id=self._database_name)
-        return database.create_container_if_not_exists(
-            id=container_name, partition_key=PartitionKey(path=partition_path)
-        )
+    def _resolve_database(self) -> Any:
+        client = self._require_client()
+        if self._database is None:
+            self._database = client.get_database_client(self._database_name)
+        return self._database
+
+    def _resolve_container(self, container_name: str) -> Any:
+        cached = self._containers.get(container_name)
+        if cached is not None:
+            return cached
+        with self._container_lock:
+            cached = self._containers.get(container_name)
+            if cached is not None:
+                return cached
+            container = self._resolve_database().get_container_client(container_name)
+            container.read()
+            self._containers[container_name] = container
+            return container
 
     async def get_async(
         self, container_name: str, document_id: str, partition_key: str | None = None

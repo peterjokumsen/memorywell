@@ -69,6 +69,22 @@ when web clients read them from the BFF, kept under the `*` fallback key until
 a chronicle-specific alias is applied. `promptCadence` uses the same
 per-chronicle map shape.
 
+### Runtime container access and local provisioning
+
+BFF and Core Cosmos stores reuse process-lifetime database/container proxies
+created from the IaC-owned database and containers documented above. Hot paths
+do not call `create_database_if_not_exists` or
+`create_container_if_not_exists`; a missing/misconfigured container fails
+visibly from its first operation (including `container.read()` validation)
+rather than silently provisioning or falling back. For local emulator setup,
+start the emulator (`pnpm dev:cosmos`) and provision/seed the database and
+containers through the existing `./tools/shims/memwell seed` path before
+running the BFF; tests use the in-memory store. Partition-key filters target
+single-partition queries where applicable, authorization lookups are memoized
+only within one request, and memory list queries push visibility/deleted/since
+filtering, ordering and bounded paging into Cosmos where the existing index and
+legacy-record contract permit it.
+
 ## PostgreSQL
 
 The `memorywell` database allows the `vector` extension; `./tools/shims/memwell seed`

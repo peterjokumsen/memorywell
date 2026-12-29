@@ -28,7 +28,8 @@ class BffSessionService:
             return self._error(401, "Unauthorized")
         if not self._store.is_configured:
             return self._error(503, "Cosmos not configured")
-        memberships = await self._authorization.resolve_memberships_async(principal)
+        authorization = self._authorization.request_scope()
+        memberships = await authorization.resolve_memberships_async(principal)
         can_initialize = len(
             memberships
         ) == 0 and await self._owners.can_initialize_household_async(principal)

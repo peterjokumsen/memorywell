@@ -232,12 +232,13 @@ class BffUploadService:
             scope_document["householdId"] = household_id
         if chronicle_id:
             scope_document["chronicleId"] = chronicle_id
-        decision = await self._authorization.authorize_async(
+        authorization = self._authorization.request_scope()
+        decision = await authorization.authorize_async(
             principal, "uploads", "POST", household_id, scope_document
         )
         if not decision.allowed:
             return _json_error(decision.status_code, decision.message)
-        memberships = await self._authorization.resolve_memberships_async(principal)
+        memberships = await authorization.resolve_memberships_async(principal)
         requested_contributor = _clean(fields.get("contributor_id"))
         resolved_household = household_id
         if not resolved_household and chronicle_id and self._store is not None:

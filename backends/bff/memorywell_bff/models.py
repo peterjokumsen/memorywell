@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.security import MemoryWellRole
+from memorywell_core.time_util import utc_now
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,77 @@ def is_deleted(document: Mapping[str, Any] | None) -> bool:
 
 
 def utc_now_string() -> str:
-    from datetime import datetime
+    return utc_now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+@dataclass(frozen=True)
+class MemoryQueryVisibility:
+    role: MemoryWellRole
+    contributor_id: str | None = None
+    user_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MemoryCollectionQuery:
+    household_id: str
+    chronicle_id: str | None
+    chronicle_ids: tuple[str, ...]
+    contributor_filter: str | None
+    visibility: MemoryQueryVisibility
+    include_deleted: bool
+    since: datetime | None
+    offset: int
+    limit: int | None
+
+
+def parse_memory_filter_time(value: str) -> datetime | None:
+    trimmed = value.strip()
+    try:
+        parsed = datetime.fromisoformat(trimmed.replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except ValueError:
+        pass
+    try:
+        date_value = datetime.strptime(trimmed, "%Y-%m-%d")
+        return date_value.replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def memory_timestamp(document: Mapping[str, Any]) -> datetime:
+    for key in ("createdAt", "date"):
+        raw = read_string(document, key)
+        if raw and raw.strip():
+            parsed = parse_memory_filter_time(raw)
+            if parsed is not None:
+                return parsed
+    return datetime.min.replace(tzinfo=UTC)
+
+
+def memory_is_private(document: Mapping[str, Any]) -> bool:
+    value = document.get("isPrivate")
+    return value if isinstance(value, bool) else False
+
+
+def memory_matches_contributor(
+    document: Mapping[str, Any],
+    contributor_id: str | None,
+    user_id: str | None,
+) -> bool:
+    author = read_string(document, "contributorId")
+    if author is None or not author.strip():
+        return False
+    if contributor_id is not None and author.lower() == contributor_id.lower():
+        return True
+    return user_id is not None and author == user_id
+
+
+def memory_visible_to_role(
+    document: Mapping[str, Any],
+    visibility: MemoryQueryVisibility,
+) -> bool:
+    if visibility.role is MemoryWellRole.OBSERVER:
+        return not memory_is_private(document)
+    if visibility.role is MemoryWellRole.FULL_CONTRIBUTOR:
+        return memory_matches_contributor(document, visibility.contributor_id, visibility.user_id)
+    return True

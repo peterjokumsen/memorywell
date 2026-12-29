@@ -8,7 +8,7 @@ import json
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
@@ -27,7 +27,11 @@ from .models import (
     BffEntities,
     BffResult,
     EntityDefinition,
+    MemoryCollectionQuery,
+    MemoryQueryVisibility,
     is_deleted,
+    memory_timestamp,
+    parse_memory_filter_time,
     read_bool,
     read_string,
     utc_now_string,
@@ -123,12 +127,13 @@ class BffCrudService:
         if principal is None:
             return BffResult.text(401, "Unauthorized")
         entity = BffEntities.get(entity_name)
+        authorization = self._authorization.request_scope()
         if method == "GET":
-            return await self._get_collection_async(principal, entity, query)
+            return await self._get_collection_async(principal, entity, query, authorization)
         if entity_name == "households" and method == "POST":
             return await self._create_initial_household_async(principal, body)
         return await self._route_collection_write_async(
-            principal, entity_name, method, query, body, entity
+            principal, entity_name, method, query, body, entity, authorization
         )
 
     async def _route_collection_write_async(
@@ -139,11 +144,12 @@ class BffCrudService:
         query: Mapping[str, str],
         body: dict[str, Any] | None,
         entity: EntityDefinition,
+        authorization: BffAuthorizationService,
     ) -> BffResult:
         validation = self._validate_required_fields(entity, body)
         if validation is not None:
             return validation
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal,
             entity_name,
             method,
@@ -189,10 +195,17 @@ class BffCrudService:
         entity = BffEntities.get(entity_name)
         household_id = query.get("householdId")
         chronicle_id = query.get("chronicleId")
-        partition_key = household_id or chronicle_id
+        authorization = self._authorization.request_scope()
         if method == "GET":
             return await self._get_item_async(
-                principal, entity_name, document_id, partition_key, query
+                principal,
+                entity,
+                entity_name,
+                document_id,
+                household_id,
+                chronicle_id,
+                query,
+                authorization,
             )
         return await self._mutate_item_async(
             principal,
@@ -203,6 +216,7 @@ class BffCrudService:
             household_id,
             chronicle_id,
             body,
+            authorization,
         )
 
     async def _mutate_item_async(
@@ -215,6 +229,7 @@ class BffCrudService:
         household_id: str | None,
         chronicle_id: str | None,
         body: dict[str, Any] | None,
+        authorization: BffAuthorizationService,
     ) -> BffResult:
         if entity_name in {"memories", "contributors"}:
             result, handled = await self._mutate_item_conditional_async(
@@ -226,15 +241,17 @@ class BffCrudService:
                 household_id,
                 chronicle_id,
                 body,
+                authorization,
             )
             if handled:
                 return result
-        existing = await self.store.find_async(entity_name, document_id, None)
+        partition_key = _item_partition_key(entity, document_id, household_id, chronicle_id)
+        existing = await self.store.find_async(entity_name, document_id, partition_key)
         if existing is None:
             return await self._missing_item_async(
-                principal, entity_name, method, household_id, body
+                principal, entity_name, method, household_id, body, authorization
             )
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal, entity_name, method, household_id, existing, chronicle_id
         )
         if not decision.allowed:
@@ -243,7 +260,7 @@ class BffCrudService:
             return await self._delete_item_async(entity_name, existing)
         payload = body if body is not None else {}
         body_result = await self._authorize_body_async(
-            principal, entity_name, method, existing, payload, decision.role
+            principal, entity_name, method, existing, payload, decision.role, authorization
         )
         if body_result is not None:
             return body_result
@@ -267,8 +284,9 @@ class BffCrudService:
         chronicle_id: str | None,
         body: dict[str, Any] | None,
         existing: dict[str, Any],
+        authorization: BffAuthorizationService,
     ) -> BffResult | dict[str, Any]:
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal, entity_name, method, household_id, existing, chronicle_id
         )
         if not decision.allowed:
@@ -281,7 +299,7 @@ class BffCrudService:
             return candidate
         payload = copy.deepcopy(body) if body is not None else {}
         body_result = await self._authorize_body_async(
-            principal, entity_name, method, existing, payload, decision.role
+            principal, entity_name, method, existing, payload, decision.role, authorization
         )
         if body_result is not None:
             return body_result
@@ -315,13 +333,15 @@ class BffCrudService:
         household_id: str | None,
         chronicle_id: str | None,
         body: dict[str, Any] | None,
+        authorization: BffAuthorizationService,
     ) -> tuple[BffResult, bool]:
+        partition_key = _item_partition_key(entity, document_id, household_id, chronicle_id)
         for attempt in range(1, 6):
-            current = await self.store.find_versioned_async(entity_name, document_id, None)
+            current = await self.store.find_versioned_async(entity_name, document_id, partition_key)
             if current is None:
                 return (
                     await self._missing_item_async(
-                        principal, entity_name, method, household_id, body
+                        principal, entity_name, method, household_id, body, authorization
                     ),
                     True,
                 )
@@ -337,6 +357,7 @@ class BffCrudService:
                 chronicle_id,
                 body,
                 copy.deepcopy(current.document),
+                authorization,
             )
             if isinstance(candidate, BffResult):
                 return candidate, True
@@ -852,12 +873,15 @@ class BffCrudService:
         principal: AuthenticatedPrincipal,
         entity: EntityDefinition,
         query: Mapping[str, str],
+        authorization: BffAuthorizationService,
     ) -> BffResult:
         requested_household_id = query.get("householdId")
         requested_chronicle_id = query.get("chronicleId")
         if entity.name == "households":
-            return await self._get_households_async(principal, query, requested_household_id)
-        decision = await self._authorization.authorize_async(
+            return await self._get_households_async(
+                principal, query, requested_household_id, authorization
+            )
+        decision = await authorization.authorize_async(
             principal,
             entity.name,
             "GET",
@@ -867,35 +891,107 @@ class BffCrudService:
         )
         if not decision.allowed:
             return BffResult.text(decision.status_code, decision.message)
-        household_id = await self._authorization.resolve_household_id_for_query_async(
+        household_id = await authorization.resolve_household_id_for_query_async(
             requested_household_id, requested_chronicle_id
         )
+        if entity.name == "memories" and household_id and household_id.strip():
+            return await self._get_memories_collection_async(
+                principal, authorization, decision, household_id, query
+            )
         filters = {
             field: query[field] for field in _FILTER_FIELDS if field in query and query[field] != ""
         }
-        if entity.name == "memories" and household_id and household_id.strip():
-            documents = await self._list_household_memories_async(household_id, query)
-        else:
-            documents = await self.store.list_async(entity.name, filters)
+        documents = await self.store.list_async(entity.name, filters)
         if query.get("includeDeleted") != "true":
             documents = [doc for doc in documents if not is_deleted(doc)]
-        documents = await self._filter_visible_async(principal, entity, documents)
-        if entity.name == "memories":
-            paged_documents, error = self._apply_memory_paging(documents, query)
-            if error is not None:
-                return BffResult.text(400, error)
-            documents = paged_documents
+        documents = await self._filter_visible_async(principal, entity, documents, authorization)
         if entity.name == "invites":
             documents = [self._sanitize_invite_document(doc) for doc in documents]
         return BffResult.json_result(200, _dumps(documents))
+
+    async def _get_memories_collection_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        authorization: BffAuthorizationService,
+        decision: Any,
+        household_id: str,
+        query: Mapping[str, str],
+    ) -> BffResult:
+        since, offset, limit, error = _parse_memory_paging_params(query)
+        if error is not None:
+            return BffResult.text(400, error)
+        role = decision.role
+        if role is None:
+            return BffResult.text(403, "Forbidden")
+        membership = await authorization.find_membership_async(principal, household_id)
+        if membership is None:
+            return BffResult.text(403, "Forbidden")
+        entity = BffEntities.get("memories")
+        if not hasattr(self.store, "query_memories_async"):
+            return await self._get_memories_fallback_async(
+                principal, authorization, entity, household_id, query
+            )
+        chronicle_filter = query.get("chronicleId")
+        requested_chronicle = (
+            chronicle_filter if chronicle_filter and chronicle_filter.strip() else None
+        )
+        chronicle_ids = (
+            (requested_chronicle,)
+            if requested_chronicle is not None
+            else tuple(await self._load_household_chronicle_ids_async(household_id, None))
+        )
+        contributor_filter = query.get("contributorId")
+        store_query = MemoryCollectionQuery(
+            household_id=household_id,
+            chronicle_id=requested_chronicle,
+            chronicle_ids=chronicle_ids,
+            contributor_filter=(
+                contributor_filter if contributor_filter and contributor_filter.strip() else None
+            ),
+            visibility=MemoryQueryVisibility(
+                role=role,
+                contributor_id=membership.contributor_id,
+                user_id=membership.user_id,
+            ),
+            include_deleted=query.get("includeDeleted") == "true",
+            since=since,
+            offset=offset if role.value != "Owner" else 0,
+            limit=limit if role.value != "Owner" else None,
+        )
+        documents = await self.store.query_memories_async(store_query)
+        visible = await self._filter_visible_async(principal, entity, documents, authorization)
+        if role.value != "Owner":
+            return BffResult.json_result(200, _dumps(visible))
+        paged, paging_error = self._apply_memory_paging(visible, query)
+        if paging_error is not None:
+            return BffResult.text(400, paging_error)
+        return BffResult.json_result(200, _dumps(paged))
+
+    async def _get_memories_fallback_async(
+        self,
+        principal: AuthenticatedPrincipal,
+        authorization: BffAuthorizationService,
+        entity: EntityDefinition,
+        household_id: str,
+        query: Mapping[str, str],
+    ) -> BffResult:
+        documents = await self._list_household_memories_async(household_id, query)
+        if query.get("includeDeleted") != "true":
+            documents = [doc for doc in documents if not is_deleted(doc)]
+        documents = await self._filter_visible_async(principal, entity, documents, authorization)
+        paged_documents, error = self._apply_memory_paging(documents, query)
+        if error is not None:
+            return BffResult.text(400, error)
+        return BffResult.json_result(200, _dumps(paged_documents))
 
     async def _get_households_async(
         self,
         principal: AuthenticatedPrincipal,
         query: Mapping[str, str],
         requested_household_id: str | None,
+        authorization: BffAuthorizationService,
     ) -> BffResult:
-        memberships = await self._authorization.resolve_memberships_async(principal)
+        memberships = await authorization.resolve_memberships_async(principal)
         permitted = {membership.household_id for membership in memberships}
         if (
             requested_household_id
@@ -903,8 +999,13 @@ class BffCrudService:
             and requested_household_id not in permitted
         ):
             return BffResult.text(403, "Forbidden")
+        if not permitted:
+            return BffResult.json_result(200, "[]")
         include_deleted = query.get("includeDeleted") == "true"
-        households = await self.store.list_async("households", {})
+        if hasattr(self.store, "list_by_ids_async"):
+            households = await self.store.list_by_ids_async("households", sorted(permitted))
+        else:
+            households = await self.store.list_async("households", {})
         visible = []
         for household in households:
             household_id = read_string(household, "id") or ""
@@ -949,7 +1050,12 @@ class BffCrudService:
     async def _load_household_chronicle_ids_async(
         self, household_id: str, requested_chronicle: str | None
     ) -> list[str]:
-        chronicles = await self.store.list_async("chronicles", {"householdId": household_id})
+        if hasattr(self.store, "list_projected_async"):
+            chronicles = await self.store.list_projected_async(
+                "chronicles", {"householdId": household_id}, ("id",)
+            )
+        else:
+            chronicles = await self.store.list_async("chronicles", {"householdId": household_id})
         ids: list[str] = []
         for chronicle in chronicles:
             chronicle_id = read_string(chronicle, "id")
@@ -994,44 +1100,33 @@ class BffCrudService:
     def _apply_memory_paging(
         self, documents: list[dict[str, Any]], query: Mapping[str, str]
     ) -> tuple[list[dict[str, Any]], str | None]:
+        since, offset, limit, error = _parse_memory_paging_params(query)
+        if error is not None:
+            return ([], error)
         result = list(documents)
-        since_raw = query.get("since")
-        if since_raw and since_raw.strip():
-            since_time = _parse_memory_filter_time(since_raw)
-            if since_time is None:
-                return ([], "Invalid since")
-            result = [document for document in result if _memory_timestamp(document) >= since_time]
+        if since is not None:
+            result = [document for document in result if memory_timestamp(document) >= since]
         sorted_docs = sorted(
             result,
             key=lambda document: (
-                _memory_timestamp(document),
+                memory_timestamp(document),
                 read_string(document, "id") or "",
             ),
             reverse=True,
         )
-        offset_raw = query.get("offset")
-        offset = 0
-        if offset_raw and offset_raw.strip():
-            if not _is_unsigned_digits(offset_raw):
-                return ([], "Invalid offset")
-            offset = int(offset_raw)
-        limit_raw = query.get("limit")
-        limit = 2**31 - 1
-        if limit_raw and limit_raw.strip():
-            if not _is_unsigned_digits(limit_raw) or int(limit_raw) <= 0:
-                return ([], "Invalid limit")
-            limit = int(limit_raw)
-        return (sorted_docs[offset : offset + limit], None)
+        end = None if limit is None else offset + limit
+        return (sorted_docs[offset:end], None)
 
     async def _filter_visible_async(
         self,
         principal: AuthenticatedPrincipal,
         entity: EntityDefinition,
         documents: list[dict[str, Any]],
+        authorization: BffAuthorizationService,
     ) -> list[dict[str, Any]]:
         visible = []
         for document in documents:
-            if await self._authorization.can_read_document_async(principal, entity.name, document):
+            if await authorization.can_read_document_async(principal, entity.name, document):
                 visible.append(document)
         return visible
 
@@ -1071,8 +1166,9 @@ class BffCrudService:
         method: str,
         household_id: str | None,
         body: dict[str, Any] | None,
+        authorization: BffAuthorizationService,
     ) -> BffResult:
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal, entity_name, method, household_id, body
         )
         if not decision.allowed:
@@ -1087,10 +1183,13 @@ class BffCrudService:
         existing: dict[str, Any],
         body: dict[str, Any],
         role: MemoryWellRole | None,
+        authorization: BffAuthorizationService,
     ) -> BffResult | None:
         if _has_scope_change(existing, body):
             return BffResult.text(403, "Forbidden")
-        scope_failure = await self._authorize_body_scope_async(principal, entity_name, method, body)
+        scope_failure = await self._authorize_body_scope_async(
+            principal, entity_name, method, body, authorization
+        )
         if scope_failure is not None:
             return scope_failure
         return _normalize_memory_privacy(entity_name, body, role)
@@ -1101,12 +1200,13 @@ class BffCrudService:
         entity_name: str,
         method: str,
         body: dict[str, Any],
+        authorization: BffAuthorizationService,
     ) -> BffResult | None:
         if "householdId" not in body and "chronicleId" not in body:
             return None
         body_household_id = read_string(body, "householdId")
         body_chronicle_id = read_string(body, "chronicleId")
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal,
             entity_name,
             method,
@@ -1121,17 +1221,19 @@ class BffCrudService:
     async def _get_item_async(
         self,
         principal: AuthenticatedPrincipal,
+        entity: EntityDefinition,
         entity_name: str,
         document_id: str,
-        partition_key: str | None,
+        household_id: str | None,
+        chronicle_id: str | None,
         query: Mapping[str, str],
+        authorization: BffAuthorizationService,
     ) -> BffResult:
+        partition_key = _item_partition_key(entity, document_id, household_id, chronicle_id)
         document = await self.store.find_async(entity_name, document_id, partition_key)
-        household_id = query.get("householdId")
-        chronicle_id = query.get("chronicleId")
         if (household_id is None or not household_id.strip()) and entity_name == "households":
             household_id = document_id
-        decision = await self._authorization.authorize_async(
+        decision = await authorization.authorize_async(
             principal,
             entity_name,
             "GET",
@@ -1219,28 +1321,44 @@ def _normalize_memory_privacy(
     return None
 
 
-def _parse_memory_filter_time(value: str) -> datetime | None:
-    trimmed = value.strip()
-    try:
-        parsed = datetime.fromisoformat(trimmed.replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-    except ValueError:
-        pass
-    try:
-        date_value = datetime.strptime(trimmed, "%Y-%m-%d")
-        return date_value.replace(tzinfo=UTC)
-    except ValueError:
-        return None
+def _parse_memory_paging_params(
+    query: Mapping[str, str],
+) -> tuple[datetime | None, int, int | None, str | None]:
+    since_raw = query.get("since")
+    since = None
+    if since_raw and since_raw.strip():
+        since = parse_memory_filter_time(since_raw)
+        if since is None:
+            return (None, 0, None, "Invalid since")
+    offset_raw = query.get("offset")
+    offset = 0
+    if offset_raw and offset_raw.strip():
+        if not _is_unsigned_digits(offset_raw):
+            return (None, 0, None, "Invalid offset")
+        offset = int(offset_raw)
+    limit_raw = query.get("limit")
+    limit: int | None = None
+    if limit_raw and limit_raw.strip():
+        if not _is_unsigned_digits(limit_raw) or int(limit_raw) <= 0:
+            return (None, 0, None, "Invalid limit")
+        limit = int(limit_raw)
+    return (since, offset, limit, None)
 
 
-def _memory_timestamp(document: Mapping[str, Any]) -> datetime:
-    for field in ("createdAt", "date"):
-        raw = read_string(document, field)
-        if raw and raw.strip():
-            parsed = _parse_memory_filter_time(raw)
-            if parsed is not None:
-                return parsed
-    return datetime.min.replace(tzinfo=UTC)
+def _item_partition_key(
+    entity: EntityDefinition,
+    document_id: str,
+    household_id: str | None,
+    chronicle_id: str | None,
+) -> str | None:
+    field = entity.partition_key_field
+    if field == "id":
+        return document_id
+    if field == "householdId":
+        return household_id
+    if field == "chronicleId":
+        return chronicle_id
+    return None
 
 
 def _is_unsigned_digits(value: str) -> bool:

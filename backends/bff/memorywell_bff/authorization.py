@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from memorywell_core.security import (
@@ -27,6 +27,16 @@ _HOUSEHOLD_ID = "householdId"
 _CHRONICLE_ID = "chronicleId"
 _USER_ID = "userId"
 _IDENTITY_PROVIDER = "identityProvider"
+_CONTRIBUTOR_LOOKUP_FIELDS = (
+    "id",
+    "householdId",
+    "userId",
+    "identityProvider",
+    "role",
+    "isDeleted",
+    "deletedAt",
+)
+_CHRONICLE_LOOKUP_FIELDS = ("id", "householdId", "isDeleted", "deletedAt")
 
 
 @dataclass(frozen=True)
@@ -44,9 +54,55 @@ def _non_empty_allowed(requested: str | None) -> bool:
     return read_non_empty(requested) is None
 
 
+@dataclass
+class _AuthLookupCache:
+    contributors_by_household: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    contributors_by_user: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    chronicles_by_id: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    memberships_by_scope: dict[tuple[str, str, str], BffMembership | None] = field(
+        default_factory=dict
+    )
+    resolved_memberships: dict[tuple[str, str], list[BffMembership]] = field(default_factory=dict)
+
+
 class BffAuthorizationService:
-    def __init__(self, store: Any) -> None:
+    def __init__(self, store: Any, cache: _AuthLookupCache | None = None) -> None:
         self._store = store
+        self._cache = cache or _AuthLookupCache()
+
+    def request_scope(self) -> BffAuthorizationService:
+        """Creates an isolated request-scoped cache; never share across requests."""
+        return BffAuthorizationService(self._store, _AuthLookupCache())
+
+    async def _list_contributors(
+        self, filters: dict[str, str], by_user: bool
+    ) -> list[dict[str, Any]]:
+        value = next(iter(filters.values()))
+        cache = (
+            self._cache.contributors_by_user if by_user else self._cache.contributors_by_household
+        )
+        if value in cache:
+            return cache[value]
+        if hasattr(self._store, "list_projected_async"):
+            documents = await self._store.list_projected_async(
+                _CONTRIBUTORS, filters, _CONTRIBUTOR_LOOKUP_FIELDS
+            )
+        else:
+            documents = await self._store.list_async(_CONTRIBUTORS, filters)
+        cache[value] = documents
+        return documents
+
+    async def _find_chronicle_document(self, chronicle_id: str) -> dict[str, Any] | None:
+        if chronicle_id in self._cache.chronicles_by_id:
+            return self._cache.chronicles_by_id[chronicle_id]
+        if hasattr(self._store, "find_projected_async"):
+            document = await self._store.find_projected_async(
+                _CHRONICLES, chronicle_id, None, _CHRONICLE_LOOKUP_FIELDS
+            )
+        else:
+            document = await self._store.find_async(_CHRONICLES, chronicle_id, None)
+        self._cache.chronicles_by_id[chronicle_id] = document
+        return document
 
     async def authorize_async(
         self,
@@ -89,7 +145,10 @@ class BffAuthorizationService:
     async def resolve_memberships_async(
         self, principal: AuthenticatedPrincipal
     ) -> list[BffMembership]:
-        contributors = await self._store.list_async(_CONTRIBUTORS, {_USER_ID: principal.user_id})
+        scope_key = (principal.user_id, principal.identity_provider.lower())
+        if scope_key in self._cache.resolved_memberships:
+            return list(self._cache.resolved_memberships[scope_key])
+        contributors = await self._list_contributors({_USER_ID: principal.user_id}, by_user=True)
         grouped: dict[str, list[BffMembership]] = {}
         for contributor in contributors:
             if not self._is_active_contributor(principal, contributor):
@@ -110,14 +169,18 @@ class BffAuthorizationService:
             if len(unique) == 1:
                 resolved.append(unique[0])
         resolved.sort(key=lambda membership: membership.household_id)
-        return resolved
+        self._cache.resolved_memberships[scope_key] = resolved
+        return list(resolved)
 
     async def find_membership_async(
         self, principal: AuthenticatedPrincipal, household_id: str | None
     ) -> BffMembership | None:
         if not household_id or not household_id.strip():
             return None
-        contributors = await self._store.list_async(_CONTRIBUTORS, {_HOUSEHOLD_ID: household_id})
+        scope_key = (household_id, principal.user_id, principal.identity_provider.lower())
+        if scope_key in self._cache.memberships_by_scope:
+            return self._cache.memberships_by_scope[scope_key]
+        contributors = await self._list_contributors({_HOUSEHOLD_ID: household_id}, by_user=False)
         matches: list[BffMembership] = []
         seen: set[str] = set()
         for contributor in contributors:
@@ -128,7 +191,9 @@ class BffAuthorizationService:
                 continue
             seen.add(membership.contributor_id)
             matches.append(membership)
-        return matches[0] if len(matches) == 1 else None
+        result = matches[0] if len(matches) == 1 else None
+        self._cache.memberships_by_scope[scope_key] = result
+        return result
 
     async def resolve_household_id_for_query_async(
         self, household_id: str | None, chronicle_id: str | None
@@ -137,7 +202,7 @@ class BffAuthorizationService:
             return household_id
         if not chronicle_id or not chronicle_id.strip():
             return None
-        chronicle = await self._store.find_async(_CHRONICLES, chronicle_id, None)
+        chronicle = await self._find_chronicle_document(chronicle_id)
         return read_string(chronicle, _HOUSEHOLD_ID)
 
     async def _resolve_authoritative_scope(
@@ -313,7 +378,7 @@ class BffAuthorizationService:
     async def _resolve_chronicle_household(self, chronicle_id: str | None) -> str | None:
         if chronicle_id is None or not chronicle_id.strip():
             return None
-        chronicle = await self._store.find_async(_CHRONICLES, chronicle_id, None)
+        chronicle = await self._find_chronicle_document(chronicle_id)
         if chronicle is None or is_deleted(chronicle):
             return None
         return read_non_empty(read_string(chronicle, _HOUSEHOLD_ID))
@@ -354,14 +419,18 @@ class BffAuthorizationService:
             MemoryWellRole.OBSERVER,
         }:
             return False
-        author_is_owner = (
-            role is MemoryWellRole.OWNER
-            if is_author
-            else await self._is_contributor_owner(target_household_id, contributor_id)
-        )
         private_value = document.get("isPrivate")
         is_private = private_value if isinstance(private_value, bool) else False
-        return MemoryVisibility.can_view(is_private, role, is_author, author_is_owner)
+        if not is_private:
+            return True
+        if role is MemoryWellRole.OBSERVER:
+            return False
+        if role is MemoryWellRole.FULL_CONTRIBUTOR:
+            return is_author
+        if is_author:
+            return True
+        author_is_owner = await self._is_contributor_owner(target_household_id, contributor_id)
+        return MemoryVisibility.can_view(is_private, role, False, author_is_owner)
 
     async def _is_contributor_owner(
         self, target_household_id: str | None, contributor_id: str | None
@@ -381,7 +450,7 @@ class BffAuthorizationService:
     async def _find_contributor(
         self, household_id: str, contributor_id: str
     ) -> Mapping[str, Any] | None:
-        contributors = await self._store.list_async(_CONTRIBUTORS, {_HOUSEHOLD_ID: household_id})
+        contributors = await self._list_contributors({_HOUSEHOLD_ID: household_id}, by_user=False)
         for candidate in contributors:
             if is_deleted(candidate):
                 continue

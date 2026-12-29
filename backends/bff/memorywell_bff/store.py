@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC
 from typing import Any
 
 from azure.core import MatchConditions
-from azure.cosmos import CosmosClient, PartitionKey
+from azure.cosmos import CosmosClient
 from azure.cosmos.exceptions import (
     CosmosAccessConditionFailedError,
     CosmosHttpResponseError,
@@ -19,12 +21,45 @@ from azure.cosmos.exceptions import (
 
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.persistence import CosmosConfiguration
+from memorywell_core.security import MemoryWellRole
 from memorywell_core.time_util import iso, utc_now
 
-from .models import BffEntities, BffVersionedDocument, read_string
+from .models import (
+    BffEntities,
+    BffVersionedDocument,
+    MemoryCollectionQuery,
+    is_deleted,
+    memory_timestamp,
+    memory_visible_to_role,
+    read_string,
+)
 
 _HOUSEHOLD_ID_PATH = "/householdId"
 _CHRONICLE_ID_PATH = "/chronicleId"
+_FIELD_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validated_fields(fields: Sequence[str] | None) -> tuple[str, ...] | None:
+    if fields is None:
+        return None
+    validated: list[str] = []
+    for field in fields:
+        if not _FIELD_NAME.match(field):
+            raise ValueError(f"Invalid projection field: {field!r}")
+        validated.append(field)
+    return tuple(dict.fromkeys(validated))
+
+
+def _project(document: dict[str, Any], fields: Sequence[str] | None) -> dict[str, Any]:
+    if fields is None:
+        return copy.deepcopy(document)
+    return {field: copy.deepcopy(document[field]) for field in fields if field in document}
+
+
+def _projection_clause(fields: Sequence[str] | None) -> str:
+    if fields is None:
+        return "*"
+    return ", ".join(f"c.{field}" for field in fields)
 
 
 class BffCosmosStoreDefaults:
@@ -63,7 +98,7 @@ class BffCosmosStoreDefaults:
         await self.upsert_async(entity, existing)
 
     async def delete_if_version_async(
-        self,
+        self: Any,
         entity: str,
         document_id: str,
         partition_key: str | None,
@@ -127,28 +162,112 @@ class InMemoryBffCosmosStore(BffCosmosStoreDefaults):
     def is_configured(self) -> bool:
         return True
 
+    def _matching_items(self, entity: str, filters: Mapping[str, str]) -> list[dict[str, Any]]:
+        return [
+            item
+            for item in self._items.get(entity, [])
+            if all(
+                (item.get(key) if isinstance(item.get(key), str) else None) == value
+                for key, value in filters.items()
+            )
+        ]
+
     async def list_async(self, entity: str, filters: Mapping[str, str]) -> list[dict[str, Any]]:
         await asyncio.sleep(0)
         with self._gate:
-            items = self._items.get(entity, [])
+            return [copy.deepcopy(item) for item in self._matching_items(entity, filters)]
+
+    async def list_projected_async(
+        self,
+        entity: str,
+        filters: Mapping[str, str],
+        fields: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        validated = _validated_fields(fields)
+        with self._gate:
+            return [_project(item, validated) for item in self._matching_items(entity, filters)]
+
+    async def list_by_ids_async(
+        self,
+        entity: str,
+        document_ids: Sequence[str],
+        fields: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        validated = _validated_fields(fields)
+        wanted = set(document_ids)
+        with self._gate:
             return [
-                copy.deepcopy(item)
-                for item in items
-                if all(
-                    (item.get(key) if isinstance(item.get(key), str) else None) == value
-                    for key, value in filters.items()
-                )
+                _project(item, validated)
+                for item in self._items.get(entity, [])
+                if item.get("id") in wanted
             ]
 
     async def find_async(
         self, entity: str, document_id: str, partition_key: str | None
     ) -> dict[str, Any] | None:
         await asyncio.sleep(0)
+        del partition_key
         with self._gate:
             for item in self._items.get(entity, []):
                 if item.get("id") == document_id:
                     return copy.deepcopy(item)
             return None
+
+    async def find_projected_async(
+        self,
+        entity: str,
+        document_id: str,
+        partition_key: str | None,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any] | None:
+        document = await InMemoryBffCosmosStore.find_async(self, entity, document_id, partition_key)
+        return _project(document, _validated_fields(fields)) if document is not None else None
+
+    async def query_memories_async(self, query: MemoryCollectionQuery) -> list[dict[str, Any]]:
+        await asyncio.sleep(0)
+        with self._gate:
+            candidates = self._filtered_memories(query)
+        candidates.sort(
+            key=lambda document: (
+                memory_timestamp(document),
+                read_string(document, "id") or "",
+            ),
+            reverse=True,
+        )
+        if query.visibility.role is MemoryWellRole.OWNER:
+            return candidates
+        end = None if query.limit is None else query.offset + query.limit
+        return candidates[query.offset : end]
+
+    def _filtered_memories(self, query: MemoryCollectionQuery) -> list[dict[str, Any]]:
+        filtered: list[dict[str, Any]] = []
+        for item in self._items.get("memories", []):
+            if not self._matches_memory_scope(item, query):
+                continue
+            if (
+                query.contributor_filter
+                and read_string(item, "contributorId") != query.contributor_filter
+            ):
+                continue
+            if not query.include_deleted and is_deleted(item):
+                continue
+            if query.since is not None and memory_timestamp(item) < query.since:
+                continue
+            if not memory_visible_to_role(item, query.visibility):
+                continue
+            filtered.append(copy.deepcopy(item))
+        return filtered
+
+    @staticmethod
+    def _matches_memory_scope(item: Mapping[str, Any], query: MemoryCollectionQuery) -> bool:
+        chronicle_id = read_string(item, "chronicleId")
+        if query.chronicle_id is not None:
+            return chronicle_id == query.chronicle_id
+        if chronicle_id is not None and chronicle_id in query.chronicle_ids:
+            return True
+        return read_string(item, "householdId") == query.household_id
 
     async def upsert_async(self, entity: str, document: dict[str, Any]) -> None:
         await asyncio.sleep(0)
@@ -222,7 +341,7 @@ class InMemoryBffCosmosStore(BffCosmosStoreDefaults):
             self._versions.pop(self._version_key(entity, document_id), None)
 
     async def delete_if_version_async(
-        self,
+        self: Any,
         entity: str,
         document_id: str,
         partition_key: str | None,
@@ -294,6 +413,9 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
     def __init__(self, settings: Any) -> None:
         self._database_name = CosmosConfiguration.database_name(settings)
         self._client = CosmosConfiguration.create_client(settings)
+        self._database: Any | None = None
+        self._containers: dict[str, Any] = {}
+        self._container_lock = threading.Lock()
 
     @property
     def is_configured(self) -> bool:
@@ -319,69 +441,113 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
             return path
         return BffEntities.get(entity).partition_key_field
 
+    def _resolve_database(self) -> Any:
+        if self._client is None:
+            raise RuntimeError("Cosmos not configured")
+        if self._database is None:
+            self._database = self._client.get_database_client(self._database_name)
+        return self._database
+
+    def _resolve_container(self, entity: str) -> Any:
+        cached = self._containers.get(entity)
+        if cached is not None:
+            return cached
+        with self._container_lock:
+            cached = self._containers.get(entity)
+            if cached is not None:
+                return cached
+            container = self._resolve_database().get_container_client(entity)
+            container.read()
+            self._containers[entity] = container
+            return container
+
     async def _container(self, entity: str) -> Any:
         if self._client is None:
             raise RuntimeError("Cosmos not configured")
-        path = self._partition_path(entity)
-        return await asyncio.to_thread(self._resolve_container, self._client, entity, path)
+        self._partition_path(entity)
+        return await asyncio.to_thread(self._resolve_container, entity)
 
-    def _resolve_container(self, client: CosmosClient, entity: str, path: str) -> Any:
-        database = client.create_database_if_not_exists(id=self._database_name)
-        return database.create_container_if_not_exists(
-            id=entity, partition_key=PartitionKey(path=path)
-        )
+    def _partition_filter_value(self, entity: str, filters: Mapping[str, str]) -> str | None:
+        field = self._partition_path(entity).lstrip("/")
+        value = filters.get(field)
+        return value if isinstance(value, str) and value.strip() else None
 
     async def list_async(self, entity: str, filters: Mapping[str, str]) -> list[dict[str, Any]]:
+        return await self.list_projected_async(entity, filters)
+
+    async def list_projected_async(
+        self,
+        entity: str,
+        filters: Mapping[str, str],
+        fields: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
         container = await self._container(entity)
-        query = "SELECT * FROM c"
-        parameters: list[dict[str, Any]] = []
-        if filters:
-            conditions = [f"c.{key} = @{key}" for key in filters]
-            query = "SELECT * FROM c WHERE " + " AND ".join(conditions)
-            parameters = [{"name": f"@{key}", "value": value} for key, value in filters.items()]
-        return await asyncio.to_thread(self._query, container, query, parameters, True)
+        validated = _validated_fields(fields)
+        query, parameters = _build_list_query(validated, filters)
+        partition_key = self._partition_filter_value(entity, filters)
+        return await asyncio.to_thread(
+            self._query,
+            container,
+            query,
+            parameters,
+            partition_key,
+        )
+
+    async def list_by_ids_async(
+        self,
+        entity: str,
+        document_ids: Sequence[str],
+        fields: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        validated = _validated_fields(fields)
+        if self._partition_path(entity) == "/id":
+            results = await asyncio.gather(
+                *(
+                    self.find_projected_async(entity, document_id, document_id, validated)
+                    for document_id in document_ids
+                )
+            )
+            return [item for item in results if item is not None]
+        container = await self._container(entity)
+        query = f"SELECT {_projection_clause(validated)} FROM c WHERE ARRAY_CONTAINS(@ids, c.id)"
+        return await asyncio.to_thread(
+            self._query,
+            container,
+            query,
+            [{"name": "@ids", "value": list(document_ids)}],
+            None,
+        )
 
     @staticmethod
     def _query(
         container: Any,
         query: str,
         parameters: list[dict[str, Any]],
-        cross_partition: bool = True,
+        partition_key: str | None = None,
     ) -> list[dict[str, Any]]:
-        _ = cross_partition
         kwargs: dict[str, Any] = {
             "query": query,
             "parameters": parameters,
-            "enable_cross_partition_query": True,
+            "enable_cross_partition_query": partition_key is None,
         }
+        if partition_key is not None:
+            kwargs["partition_key"] = partition_key
         return list(container.query_items(**kwargs))
 
     async def find_async(
         self, entity: str, document_id: str, partition_key: str | None
     ) -> dict[str, Any] | None:
-        container = await self._container(entity)
-        if partition_key and partition_key.strip():
-            try:
-                return await asyncio.to_thread(
-                    container.read_item,
-                    item=document_id,
-                    partition_key=partition_key,
-                )
-            except CosmosResourceNotFoundError:
-                return None
-        items = await asyncio.to_thread(
-            self._query,
-            container,
-            "SELECT * FROM c WHERE c.id = @id",
-            [{"name": "@id", "value": document_id}],
-            False,
-        )
-        return items[0] if items else None
+        return await self.find_projected_async(entity, document_id, partition_key)
 
-    async def find_versioned_async(
-        self: Any, entity: str, document_id: str, partition_key: str | None
-    ) -> BffVersionedDocument | None:
+    async def find_projected_async(
+        self,
+        entity: str,
+        document_id: str,
+        partition_key: str | None,
+        fields: Sequence[str] | None = None,
+    ) -> dict[str, Any] | None:
         container = await self._container(entity)
+        validated = _validated_fields(fields)
         if partition_key and partition_key.strip():
             try:
                 document = await asyncio.to_thread(
@@ -391,19 +557,72 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
                 )
             except CosmosResourceNotFoundError:
                 return None
-            version = read_string(document, self.ETAG_FIELD) or ""
-            return BffVersionedDocument(copy.deepcopy(document), version)
+            return _project(document, validated)
+        query = f"SELECT {_projection_clause(validated)} FROM c WHERE c.id = @id"
         items = await asyncio.to_thread(
             self._query,
             container,
-            "SELECT * FROM c WHERE c.id = @id",
+            query,
             [{"name": "@id", "value": document_id}],
-            False,
+            None,
         )
-        if not items:
+        return items[0] if items else None
+
+    async def find_versioned_async(
+        self: Any, entity: str, document_id: str, partition_key: str | None
+    ) -> BffVersionedDocument | None:
+        document = await self.find_async(entity, document_id, partition_key)
+        if document is None:
             return None
-        first = items[0]
-        return BffVersionedDocument(copy.deepcopy(first), read_string(first, self.ETAG_FIELD) or "")
+        version = read_string(document, self.ETAG_FIELD) or ""
+        return BffVersionedDocument(copy.deepcopy(document), version)
+
+    async def query_memories_async(self, query: MemoryCollectionQuery) -> list[dict[str, Any]]:
+        container = await self._container("memories")
+        conditions, parameters, partition_key = _memory_query_parts(query)
+        if query.visibility.role is MemoryWellRole.OWNER:
+            sql = "SELECT * FROM c WHERE " + " AND ".join(conditions)
+            return await asyncio.to_thread(self._query, container, sql, parameters, partition_key)
+        return await self._query_visible_memories(
+            container, conditions, parameters, partition_key, query
+        )
+
+    async def _query_visible_memories(
+        self,
+        container: Any,
+        conditions: list[str],
+        parameters: list[dict[str, Any]],
+        partition_key: str | None,
+        query: MemoryCollectionQuery,
+    ) -> list[dict[str, Any]]:
+        modern = "IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt)"
+        legacy = f"NOT ({modern})"
+        modern_params = list(parameters)
+        modern_sql = (
+            "SELECT * FROM c WHERE "
+            + " AND ".join([*conditions, modern])
+            + " ORDER BY c.createdAt DESC"
+        )
+        if query.limit is not None:
+            modern_sql += " OFFSET 0 LIMIT @window"
+            modern_params.append({"name": "@window", "value": query.offset + query.limit})
+        modern_items = await asyncio.to_thread(
+            self._query, container, modern_sql, modern_params, partition_key
+        )
+        legacy_sql = "SELECT * FROM c WHERE " + " AND ".join([*conditions, legacy])
+        legacy_items = await asyncio.to_thread(
+            self._query, container, legacy_sql, list(parameters), partition_key
+        )
+        merged = sorted(
+            [*modern_items, *legacy_items],
+            key=lambda document: (
+                memory_timestamp(document),
+                read_string(document, "id") or "",
+            ),
+            reverse=True,
+        )
+        end = None if query.limit is None else query.offset + query.limit
+        return merged[query.offset : end]
 
     async def upsert_async(self, entity: str, document: dict[str, Any]) -> None:
         container = await self._container(entity)
@@ -475,7 +694,7 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
             return
 
     async def delete_if_version_async(
-        self,
+        self: Any,
         entity: str,
         document_id: str,
         partition_key: str | None,
@@ -523,3 +742,86 @@ class CosmosEntityStore(BffCosmosStoreDefaults):
     def close(self) -> None:
         if self._client is not None:
             self._client.close()
+
+
+def _build_list_query(
+    fields: Sequence[str] | None, filters: Mapping[str, str]
+) -> tuple[str, list[dict[str, Any]]]:
+    query = f"SELECT {_projection_clause(fields)} FROM c"
+    if not filters:
+        return query, []
+    conditions: list[str] = []
+    parameters: list[dict[str, Any]] = []
+    for key, value in filters.items():
+        if not _FIELD_NAME.match(key):
+            raise ValueError(f"Invalid filter field: {key!r}")
+        conditions.append(f"c.{key} = @{key}")
+        parameters.append({"name": f"@{key}", "value": value})
+    return query + " WHERE " + " AND ".join(conditions), parameters
+
+
+def _deleted_condition() -> str:
+    return (
+        "(NOT IS_DEFINED(c.isDeleted) OR c.isDeleted = false OR c.isDeleted = 0) "
+        "AND (NOT IS_DEFINED(c.deletedAt) OR c.deletedAt = null OR c.deletedAt = '')"
+    )
+
+
+def _memory_visibility_condition(
+    query: MemoryCollectionQuery,
+    parameters: list[dict[str, Any]],
+) -> str | None:
+    role = query.visibility.role
+    if role is MemoryWellRole.OBSERVER:
+        return "(NOT IS_DEFINED(c.isPrivate) OR c.isPrivate != true)"
+    if role is MemoryWellRole.FULL_CONTRIBUTOR:
+        contributor_id = query.visibility.contributor_id
+        user_id = query.visibility.user_id
+        conditions: list[str] = []
+        if contributor_id and contributor_id.strip():
+            parameters.append({"name": "@principalContributor", "value": contributor_id.lower()})
+            conditions.append("LOWER(c.contributorId) = @principalContributor")
+        if user_id and user_id.strip():
+            parameters.append({"name": "@principalUser", "value": user_id})
+            conditions.append("c.contributorId = @principalUser")
+        return "(" + " OR ".join(conditions) + ")" if conditions else "false"
+    return None
+
+
+def _memory_query_parts(
+    query: MemoryCollectionQuery,
+) -> tuple[list[str], list[dict[str, Any]], str | None]:
+    conditions: list[str] = []
+    parameters: list[dict[str, Any]] = []
+    partition_key: str | None = None
+    if query.chronicle_id is not None:
+        conditions.append("c.chronicleId = @chronicleId")
+        parameters.append({"name": "@chronicleId", "value": query.chronicle_id})
+        partition_key = query.chronicle_id
+    elif query.chronicle_ids:
+        conditions.append(
+            "(ARRAY_CONTAINS(@chronicleIds, c.chronicleId) OR c.householdId = @householdId)"
+        )
+        parameters.append({"name": "@chronicleIds", "value": list(query.chronicle_ids)})
+        parameters.append({"name": "@householdId", "value": query.household_id})
+    else:
+        conditions.append("c.householdId = @householdId")
+        parameters.append({"name": "@householdId", "value": query.household_id})
+    if query.contributor_filter:
+        conditions.append("c.contributorId = @contributorFilter")
+        parameters.append({"name": "@contributorFilter", "value": query.contributor_filter})
+    if not query.include_deleted:
+        conditions.append(_deleted_condition())
+    if query.since is not None:
+        since_utc = query.since.astimezone(UTC)
+        conditions.append(
+            "((IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) "
+            "AND c.createdAt >= @sinceIso) OR "
+            "(IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date >= @sinceDate))"
+        )
+        parameters.append({"name": "@sinceIso", "value": iso(since_utc)})
+        parameters.append({"name": "@sinceDate", "value": since_utc.strftime("%Y-%m-%d")})
+    visibility = _memory_visibility_condition(query, parameters)
+    if visibility is not None:
+        conditions.append(visibility)
+    return conditions, parameters, partition_key
