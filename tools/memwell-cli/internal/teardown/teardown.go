@@ -264,6 +264,7 @@ func (o *Options) dryRun(ctx context.Context) int {
 	} else {
 		o.Log.Info(resourceGroupLabel + o.Config.RGName + " not found; only a pending vault purge may apply.")
 	}
+	o.Log.Info("Entra External ID tenants, app registrations, user flows and billing associations are persistent external resources and are never deleted by teardown.")
 	if o.PurgeVault {
 		o.Log.Info("Key Vault purge planned: " + o.Config.VaultName + " (soft-deleted only).")
 	}
@@ -327,24 +328,38 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 			return groupInfo{}, nil, 1
 		}
 	}
-	for _, resource := range resources {
-		if len(resource.Tags) == 0 {
-			if taglessResourceAllowed(resource) {
-				continue
-			}
-			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
-			return groupInfo{}, nil, 1
-		}
-		if reason := o.classificationProblem(resource.Tags); reason != "" {
-			if o.legacyManagedAppClassificationAllowed(resource) {
-				o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
-				continue
-			}
-			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
-			return groupInfo{}, nil, 1
-		}
+	if o.resourceInventoryProblem(resources) {
+		return groupInfo{}, nil, 1
 	}
 	return group, resources, 0
+}
+
+func (o *Options) resourceInventoryProblem(resources []resourceInfo) bool {
+	for _, resource := range resources {
+		if persistentIdentityResource(resource) {
+			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type +
+				") is a persistent identity resource or billing association; keep External ID tenants outside disposable environment resource groups.")
+			return true
+		}
+		if len(resource.Tags) == 0 && !taglessResourceAllowed(resource) {
+			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
+			return true
+		}
+		if len(resource.Tags) == 0 {
+			continue
+		}
+		reason := o.classificationProblem(resource.Tags)
+		if reason == "" {
+			continue
+		}
+		if o.legacyManagedAppClassificationAllowed(resource) {
+			o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
+			continue
+		}
+		o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
+		return true
+	}
+	return false
 }
 
 func (o *Options) classificationProblem(tags map[string]string) string {
@@ -404,6 +419,14 @@ func (o *Options) legacyManagedAppClassificationAllowed(resource resourceInfo) b
 // does not expose tags for, plus the action group Azure creates automatically
 // for Application Insights Smart Detection. Persistent data resources are
 // deliberately not listed: missing tags on them must fail closed.
+// persistentIdentityResource matches Azure resources that represent an Entra
+// External ID / CIAM tenant and its MRU billing association. These are never
+// disposable even when they appear in an allowlisted environment group.
+func persistentIdentityResource(resource resourceInfo) bool {
+	resourceType := strings.ToLower(strings.TrimSpace(resource.Type))
+	return strings.HasPrefix(resourceType, "microsoft.azureactivedirectory/")
+}
+
 func taglessResourceAllowed(resource resourceInfo) bool {
 	if taglessTypeAllowed(resource.Type) {
 		return true

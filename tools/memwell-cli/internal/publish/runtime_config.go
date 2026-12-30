@@ -71,6 +71,27 @@ func requiredEnvValue(_ Options, key string) string {
 	return strings.TrimSpace(os.Getenv(key))
 }
 
+// identityConfigValue prefers an explicit environment value and falls back to
+// non-secret identity metadata written automatically by `memwell identity`.
+func identityConfigValue(key string, data *config.Outputs) string {
+	if configured := requiredEnvValue(Options{}, key); configured != "" {
+		return configured
+	}
+	if data == nil {
+		return ""
+	}
+	switch key {
+	case "ENTRA_EXTERNAL_ID_ISSUER":
+		return strings.TrimSpace(data.GetString("identity.issuer"))
+	case "ENTRA_API_CLIENT_ID":
+		return strings.TrimSpace(data.GetString("identity.apiClientId"))
+	case "ENTRA_SPA_CLIENT_ID":
+		return strings.TrimSpace(data.GetString("identity.spaClientId"))
+	default:
+		return ""
+	}
+}
+
 func resolveAPIBaseURL(opts Options, data *config.Outputs) (string, error) {
 	if configured := requiredEnvValue(opts, "MEMORYWELL_API_BASE_URL"); configured != "" {
 		return normalizeHTTPSOrigin(configured, "MEMORYWELL_API_BASE_URL")
@@ -130,15 +151,15 @@ func resolveWebRuntimeConfig(opts Options, data *config.Outputs) (*webRuntimeCon
 	if err != nil {
 		return nil, err
 	}
-	authority, err := normalizeHTTPSURL(requiredEnvValue(opts, "ENTRA_EXTERNAL_ID_ISSUER"), "ENTRA_EXTERNAL_ID_ISSUER")
+	authority, err := normalizeHTTPSURL(identityConfigValue("ENTRA_EXTERNAL_ID_ISSUER", data), "ENTRA_EXTERNAL_ID_ISSUER")
 	if err != nil {
 		return nil, err
 	}
-	clientID := requiredEnvValue(opts, "ENTRA_SPA_CLIENT_ID")
+	clientID := identityConfigValue("ENTRA_SPA_CLIENT_ID", data)
 	if clientID == "" || strings.ContainsAny(clientID, " \t\r\n*/") {
 		return nil, fmt.Errorf("ENTRA_SPA_CLIENT_ID must be an explicit public SPA client identifier")
 	}
-	apiClientID := requiredEnvValue(opts, "ENTRA_API_CLIENT_ID")
+	apiClientID := identityConfigValue("ENTRA_API_CLIENT_ID", data)
 	if apiClientID == "" || strings.ContainsAny(apiClientID, " \t\r\n*") {
 		return nil, fmt.Errorf("ENTRA_API_CLIENT_ID must be an explicit API audience client identifier")
 	}

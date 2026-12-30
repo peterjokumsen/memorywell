@@ -764,6 +764,51 @@ func TestRunFailsClosedOnMalformedTags(t *testing.T) {
 	}
 }
 
+func TestTeardownRefusesPersistentExternalIdentityResources(t *testing.T) {
+	for _, resourceType := range []string{
+		"Microsoft.AzureActiveDirectory/ciamDirectories",
+		"Microsoft.AzureActiveDirectory/b2cDirectories",
+		"Microsoft.AzureActiveDirectory/guestUsages",
+	} {
+		t.Run(resourceType, func(t *testing.T) {
+			opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+				if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+					return az.Result{Stdout: resourcesJSON([]resourceInfo{
+						{Name: "st-mw-dev", Type: "Microsoft.Storage/storageAccounts", Tags: disposableTags("dev")},
+						{Name: "memorywell-dev", Type: resourceType, Tags: disposableTags("dev")},
+					})}, true
+				}
+				return az.Result{}, false
+			}))
+			if code := Run(context.Background(), opts); code != 1 {
+				t.Fatalf("code = %d, want 1", code)
+			}
+			assertNoMutations(t, opts)
+			if !strings.Contains(buf.String(), "persistent identity resource") {
+				t.Fatalf("output = %q", buf.String())
+			}
+		})
+	}
+	t.Run("dry run also refuses before any mutation", func(t *testing.T) {
+		opts, buf := newOptions(t, defaultHandler(func(cmd az.Command) (az.Result, bool) {
+			if strings.Contains(strings.Join(cmd.Args, " "), "resource list") {
+				return az.Result{Stdout: resourcesJSON([]resourceInfo{
+					{Name: "memorywell-dev", Type: "Microsoft.AzureActiveDirectory/ciamDirectories", Tags: disposableTags("dev")},
+				})}, true
+			}
+			return az.Result{}, false
+		}))
+		opts.DryRun = true
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		assertNoMutations(t, opts)
+		if !strings.Contains(buf.String(), "persistent identity resource") {
+			t.Fatalf("output = %q", buf.String())
+		}
+	})
+}
+
 func TestDryRunOptionInventoriesWithoutMutating(t *testing.T) {
 	opts, buf := newOptions(t, defaultHandler(nil))
 	opts.DryRun = true

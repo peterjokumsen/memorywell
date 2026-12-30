@@ -80,6 +80,35 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestIdentityCommandUsageAndAuthorizationGate(t *testing.T) {
+	tests := []struct {
+		args []string
+		want int
+		msg  string
+	}{
+		{[]string{"identity"}, 2, "Usage: memwell identity"},
+		{[]string{"identity", "bogus"}, 2, "Unknown identity command"},
+		{[]string{"identity", "bootstrap", "extra"}, 2, "Unexpected argument"},
+	}
+	for _, tt := range tests {
+		rc, _, stderr := newRunContext(t)
+		if code := Run(context.Background(), rc, tt.args); code != tt.want {
+			t.Fatalf("args %v: code = %d, want %d, stderr=%s", tt.args, code, tt.want, stderr.String())
+		}
+		if tt.msg != "" && !strings.Contains(stderr.String(), tt.msg) {
+			t.Fatalf("args %v: stderr = %q, want %q", tt.args, stderr.String(), tt.msg)
+		}
+	}
+	t.Setenv("ENTRA_TENANT_ID", "11111111-1111-1111-1111-111111111111")
+	rc, _, stderr := newRunContext(t)
+	if code := Run(context.Background(), rc, []string{"identity", "bootstrap"}); code != 1 {
+		t.Fatalf("bootstrap without authorization code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "--authorize") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
 func TestOwnerCommandUsage(t *testing.T) {
 	tests := []struct {
 		args []string

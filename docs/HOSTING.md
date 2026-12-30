@@ -157,7 +157,11 @@ No live SKU change is performed by source validation.
 - Entra External ID core up to 50,000 MAU is free per published pricing; no
   premium add-ons, SMS, ID Governance or paid M2M are required. External AI
   inference is out of MemoryWell's billing: contributors bring their own AI
-  provider through the delegated API/MCP.
+  provider through the delegated API/MCP. Automated identity configuration
+  (`memwell identity bootstrap`/`reconcile`) uses the existing External ID
+  tenant and email-OTP user flow only; it never enables SMS/premium features and
+  preserves the tenant/app registrations across disposable dev resource-group
+  teardown (see [AUTH_IDENTITY.md](AUTH_IDENTITY.md)).
 - Cosmos mode expected costs (planning assumptions only; verify current
   regional pricing) are recorded in
   [ADR 0001](adr/0001-cosmos-hosting-mode.md): serverless per-RU/storage vs

@@ -84,18 +84,20 @@ type Options struct {
 	Validator Validator
 	Stdin     io.Reader
 
-	Yes            bool
-	Action         string
-	BicepOnly      bool
-	DeploymentMode string
-	Only           string
-	IgnoreCache    bool
-	SkipVerify     bool
-	SkipPreflight  bool
-	ClearCache     bool
-	OwnerProvider  string
-	OwnerUserID    string
-	OwnerRunner    func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int
+	Yes                bool
+	Action             string
+	BicepOnly          bool
+	DeploymentMode     string
+	Only               string
+	IgnoreCache        bool
+	SkipVerify         bool
+	SkipPreflight      bool
+	ClearCache         bool
+	OwnerProvider      string
+	OwnerUserID        string
+	ReconcileIdentity  bool
+	OwnerRunner        func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int
+	IdentityReconciler func(ctx context.Context, cfg config.Config, logger *log.Logger, webOrigin string) int
 
 	Sleep    func(time.Duration)
 	Now      func() time.Time
