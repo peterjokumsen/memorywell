@@ -183,6 +183,7 @@ Run only after explicit authorization and the follow-up PR is human-merged:
    returns `ok` and `/api/ready` returns available (or documented readiness),
    SWA root returns HTTP 200, BFF OpenAPI direct request returns 200/401 as
    configured, and `az staticwebapp show` reports `sku.name=Free` with no
+   managed identity (SWA Free rejects managed service identities) and no
    linked backend `/api` assumption (an accidental SWA `/api/*` route returns
    404; the browser uses the direct HTTPS BFF base URL from generated
    `memorywell-config.js`). Verify telemetry connection/settings, Log Analytics

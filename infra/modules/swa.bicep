@@ -12,9 +12,6 @@ resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
     name: sku
     tier: sku
   }
-  identity: {
-    type: 'SystemAssigned'
-  }
   tags: tags
   properties: {}
 }
