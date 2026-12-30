@@ -265,9 +265,14 @@ func TestProvisionFunctionsPassesEntraSettingsAndSingleSubnet(t *testing.T) {
 	opts.Config.VaultName = "kv-mw-staging"
 	opts.BicepOnly = true
 	env := map[string]string{
-		"ENTRA_EXTERNAL_ID_ISSUER": "https://tenant.ciamlogin.com/t/v2.0",
-		"ENTRA_API_CLIENT_ID":      "api-client",
-		"MCP_RESOURCE_URL":         "https://bff.example/api/mcp",
+		"ENTRA_EXTERNAL_ID_ISSUER":       "https://tenant.ciamlogin.com/t/v2.0",
+		"ENTRA_API_CLIENT_ID":            "api-client",
+		"ENTRA_DISCOVERY_URL":            "https://tenant.ciamlogin.com/t/v2.0/.well-known/openid-configuration",
+		"MCP_RESOURCE_URL":               "https://bff.example/api/mcp",
+		"MCP_AUTHORIZATION_SERVERS":      "https://tenant.ciamlogin.com/t/v2.0",
+		"INTEGRATION_ALLOWED_SCOPES":     "memory.read,media.read",
+		"INTEGRATION_ALLOWED_CLIENT_IDS": "mcp-client-a,mcp-client-b",
+		"CORS_ALLOWED_ORIGINS":           "https://web.example",
 	}
 	opts.Lookup = func(name string) string { return env[name] }
 	saveTestOutputs(t, opts,
@@ -296,8 +301,46 @@ func TestProvisionFunctionsPassesEntraSettingsAndSingleSubnet(t *testing.T) {
 	}
 	if paramFromArgs(args, "entraIssuer") != env["ENTRA_EXTERNAL_ID_ISSUER"] ||
 		paramFromArgs(args, "entraApiClientId") != env["ENTRA_API_CLIENT_ID"] ||
-		paramFromArgs(args, "mcpResourceUrl") != env["MCP_RESOURCE_URL"] {
-		t.Fatalf("entra settings not passed: %v", args)
+		paramFromArgs(args, "entraDiscoveryUrl") != env["ENTRA_DISCOVERY_URL"] ||
+		paramFromArgs(args, "mcpResourceUrl") != env["MCP_RESOURCE_URL"] ||
+		paramFromArgs(args, "mcpAuthorizationServers") != env["MCP_AUTHORIZATION_SERVERS"] ||
+		paramFromArgs(args, "integrationAllowedScopes") != env["INTEGRATION_ALLOWED_SCOPES"] ||
+		paramFromArgs(args, "integrationAllowedClientIds") != env["INTEGRATION_ALLOWED_CLIENT_IDS"] ||
+		paramFromArgs(args, "corsAllowedOrigins") != env["CORS_ALLOWED_ORIGINS"] {
+		t.Fatalf("entra/integration settings not passed: %v", args)
+	}
+}
+
+func TestFunctionsFingerprintTracksDeploymentConfiguration(t *testing.T) {
+	opts, _, _ := newProvisionOptions(t)
+	env := map[string]string{}
+	opts.Lookup = func(name string) string { return env[name] }
+	saveTestOutputs(t, opts, map[string]any{
+		"identityId": "id", "identityClientId": "client",
+		"storageAccountName": "st", "bffDeploymentContainerName": "bff-deploy",
+		"appInsightsConnectionString": "conn", "bffFunctionsSubnetId": "",
+	}, map[string]any{"cosmosAccountEndpoint": "https://cosmos/", "cosmosDatabaseName": "mw"})
+	base := opts.functionsFingerprint(opts.loadOutputs())
+	for _, input := range []struct {
+		name  string
+		value string
+	}{
+		{"SWA_SKU", "Standard"},
+		{"CORS_ALLOWED_ORIGINS", "https://web.example"},
+		{"ENTRA_EXTERNAL_ID_ISSUER", "https://tenant.ciamlogin.com/t/v2.0"},
+		{"ENTRA_API_CLIENT_ID", "api-client"},
+		{"ENTRA_TENANT_ID", "tenant"},
+		{"ENTRA_JWKS_URI", "https://tenant.ciamlogin.com/t/keys"},
+		{"ENTRA_DISCOVERY_URL", "https://tenant.ciamlogin.com/t/.well-known/openid-configuration"},
+		{"MCP_RESOURCE_URL", "https://bff.example/api/mcp"},
+		{"MCP_AUTHORIZATION_SERVERS", "https://tenant.ciamlogin.com/t/v2.0"},
+		{"INTEGRATION_ALLOWED_SCOPES", "memory.read"},
+		{"INTEGRATION_ALLOWED_CLIENT_IDS", "client-a"},
+	} {
+		env = map[string]string{input.name: input.value}
+		if got := opts.functionsFingerprint(opts.loadOutputs()); got == base {
+			t.Errorf("functions fingerprint did not change for %s", input.name)
+		}
 	}
 }
 

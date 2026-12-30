@@ -16,6 +16,8 @@ Set these non-secret values through deployment app settings/environment:
 | `ENTRA_TENANT_ID`                | Expected tenant ID (validated against `tid`)                                                          |
 | `ENTRA_JWKS_URI`                 | Optional explicit JWKS URI; otherwise discovered from `<issuer>/.well-known/openid-configuration`     |
 | `ENTRA_DISCOVERY_URL`            | Optional explicit OIDC discovery URL                                                                  |
+| `MCP_RESOURCE_URL`               | Canonical MCP resource URL advertised in protected-resource metadata                                  |
+| `MCP_AUTHORIZATION_SERVERS`      | Optional comma-separated authorization server list for MCP metadata (defaults to the Entra issuer)    |
 | `INTEGRATION_ALLOWED_SCOPES`     | Optional comma-separated subset of `memory.read,memory.write,media.read,media.write,transcript.write` |
 | `INTEGRATION_ALLOWED_CLIENT_IDS` | Optional comma-separated public OAuth client IDs permitted as explicit grant targets                  |
 | `CORS_ALLOWED_ORIGINS`           | Explicit browser origins allowed to call the API directly (never `*`)                                 |
@@ -96,11 +98,15 @@ Tokens are never logged or persisted outside the browser session store.
    URI `https://<web-host>/`; no client secret) and an API app registration
    exposing delegated contributor scopes plus `access_as_user` for the browser.
 3. Configure API audience/authority/environment app settings
-   (`ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`) and SPA client
-   (`ENTRA_SPA_CLIENT_ID`), `CORS_ALLOWED_ORIGINS=https://<web-host>` and the
-   optional explicit publish overrides; keep environment identifiers isolated.
-   The publish step generates the browser runtime config and fails closed when
-   config is missing or invalid.
+   (`ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`, optional
+   `ENTRA_TENANT_ID`/`ENTRA_JWKS_URI`/`ENTRA_DISCOVERY_URL`), SPA client
+   (`ENTRA_SPA_CLIENT_ID`), `INTEGRATION_ALLOWED_CLIENT_IDS` for every external
+   MCP/AI client, `MCP_RESOURCE_URL`/optional `MCP_AUTHORIZATION_SERVERS`,
+   `CORS_ALLOWED_ORIGINS=https://<web-host>` and the optional explicit publish
+   overrides; keep environment identifiers isolated. The publish step generates
+   the browser runtime config and fails closed when config is missing or invalid.
+   Provisioning/CLI passes these settings into the BFF app settings and
+   invalidates its config fingerprint when they change.
 4. Contributors consent in the web UI by choosing a chronicle, a configured
    verified integration client (or the verified browser client when no extra
    client is configured) and least-privilege scopes. Grants are stored in

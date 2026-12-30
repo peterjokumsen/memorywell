@@ -157,6 +157,7 @@ _OP_MEDIA_ATTACH = "media.attach"
 _OP_MEDIA_GET = "media.get"
 _OP_TRANSCRIPT_SUBMIT = "transcript.submit"
 _IDEMPOTENCY_OWNERSHIP_CHANGED = "Idempotent request ownership changed"
+_MEDIA_ATTACH_SUPERSEDED = "Media attachment was superseded by a newer attachment"
 
 
 def _pending_lease_expired(document: dict[str, Any], now: datetime) -> bool:
@@ -1586,8 +1587,10 @@ class ContributorApiService:
             return state
         current, digest = state
         payload = _media_result_from_memory(current.document, content_hash)
+        status_code = 200
         if payload is None:
-            return None
+            payload = {"detail": _MEDIA_ATTACH_SUPERSEDED}
+            status_code = 409
         if (
             await self._prepare_recovery_lease(
                 principal, doc_id, idem, _OP_MEDIA_ATTACH, key, digest
@@ -1603,7 +1606,7 @@ class ContributorApiService:
             operation=_OP_MEDIA_ATTACH,
             resource_type="media",
             resource_id=memory_id,
-            status_code=200,
+            status_code=status_code,
             result_data=payload,
         )
         if error is not None:
@@ -1619,7 +1622,7 @@ class ContributorApiService:
             )
         return await self._finish(
             principal,
-            _json_result(200, payload),
+            _json_result(status_code, payload),
             request_id,
             operation=_OP_MEDIA_ATTACH,
             resource_type="media",

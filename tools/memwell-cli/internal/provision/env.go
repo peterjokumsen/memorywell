@@ -146,6 +146,13 @@ func (o *Options) databasesFingerprint(outputs *config.Outputs) string {
 	return o.infraFingerprint(inputs...)
 }
 
+func (o *Options) lookup(name string) string {
+	if o.Lookup == nil {
+		return ""
+	}
+	return o.Lookup(name)
+}
+
 func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 	inputs := append([]string{}, o.profileFingerprintInputs()...)
 	for _, path := range []string{
@@ -159,6 +166,25 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 		paramBffFunctionsSubnetID,
 	} {
 		inputs = append(inputs, o.networkOutput(outputs, path))
+	}
+	swaSku, err := o.resolveSWASku()
+	if err != nil {
+		swaSku = defaultSWASku
+	}
+	inputs = append(inputs, "swaSku="+swaSku)
+	for _, name := range []string{
+		"CORS_ALLOWED_ORIGINS",
+		"ENTRA_EXTERNAL_ID_ISSUER",
+		"ENTRA_API_CLIENT_ID",
+		"ENTRA_TENANT_ID",
+		"ENTRA_JWKS_URI",
+		"ENTRA_DISCOVERY_URL",
+		"MCP_RESOURCE_URL",
+		"MCP_AUTHORIZATION_SERVERS",
+		"INTEGRATION_ALLOWED_SCOPES",
+		"INTEGRATION_ALLOWED_CLIENT_IDS",
+	} {
+		inputs = append(inputs, name+"="+o.lookup(name))
 	}
 	return o.infraFingerprint(inputs...)
 }
@@ -545,14 +571,17 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			"identityId="+outputs.GetString(outputFoundationIdentityID),
 			"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 			"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
-			"corsAllowedOrigins="+opts.Lookup("CORS_ALLOWED_ORIGINS"),
+			"corsAllowedOrigins="+opts.lookup("CORS_ALLOWED_ORIGINS"),
 			"bffFunctionsSubnetId="+opts.networkOutput(outputs, paramBffFunctionsSubnetID),
-			"entraIssuer="+opts.Lookup("ENTRA_EXTERNAL_ID_ISSUER"),
-			"entraApiClientId="+opts.Lookup("ENTRA_API_CLIENT_ID"),
-			"entraTenantId="+opts.Lookup("ENTRA_TENANT_ID"),
-			"entraJwksUri="+opts.Lookup("ENTRA_JWKS_URI"),
-			"mcpResourceUrl="+opts.Lookup("MCP_RESOURCE_URL"),
-			"integrationAllowedScopes="+opts.Lookup("INTEGRATION_ALLOWED_SCOPES"),
+			"entraIssuer="+opts.lookup("ENTRA_EXTERNAL_ID_ISSUER"),
+			"entraApiClientId="+opts.lookup("ENTRA_API_CLIENT_ID"),
+			"entraTenantId="+opts.lookup("ENTRA_TENANT_ID"),
+			"entraJwksUri="+opts.lookup("ENTRA_JWKS_URI"),
+			"entraDiscoveryUrl="+opts.lookup("ENTRA_DISCOVERY_URL"),
+			"mcpResourceUrl="+opts.lookup("MCP_RESOURCE_URL"),
+			"mcpAuthorizationServers="+opts.lookup("MCP_AUTHORIZATION_SERVERS"),
+			"integrationAllowedScopes="+opts.lookup("INTEGRATION_ALLOWED_SCOPES"),
+			"integrationAllowedClientIds="+opts.lookup("INTEGRATION_ALLOWED_CLIENT_IDS"),
 			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
 		)...)
 	})

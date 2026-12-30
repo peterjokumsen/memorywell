@@ -22,8 +22,11 @@ param entraIssuer string = ''
 param entraApiClientId string = ''
 param entraTenantId string = ''
 param entraJwksUri string = ''
+param entraDiscoveryUrl string = ''
 param mcpResourceUrl string = ''
+param mcpAuthorizationServers string = ''
 param integrationAllowedScopes string = ''
+param integrationAllowedClientIds string = ''
 param bffFunctionsSubnetId string = ''
 param enableDevSyntheticUsers bool = false
 
@@ -72,8 +75,11 @@ module bffFunction './modules/bff-function.bicep' = {
     entraApiClientId: entraApiClientId
     entraTenantId: entraTenantId
     entraJwksUri: entraJwksUri
+    entraDiscoveryUrl: entraDiscoveryUrl
     mcpResourceUrl: mcpResourceUrl
+    mcpAuthorizationServers: mcpAuthorizationServers
     integrationAllowedScopes: integrationAllowedScopes
+    integrationAllowedClientIds: integrationAllowedClientIds
     functionsSubnetId: privateProfile ? bffFunctionsSubnetId : ''
     enableDevSyntheticUsers: enableDevSyntheticUsers
   }

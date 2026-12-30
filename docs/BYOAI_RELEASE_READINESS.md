@@ -1,149 +1,234 @@
 # BYOAI single-cutover release readiness (#554)
 
 This document consolidates source implementation and offline validation
-evidence for the coherent BYOAI cutover (#545/#546–#554), the historical
-post-merge remediation stack #581 (#578–#580), and the single residual PR
-targeting #545/#547–#550/#554. It separates **verified source readiness** from **owner-approved live
-acceptance**. No live Azure deployment, Entra tenant mutation, SKU change,
-destructive data cleanup, production mutation or billing measurement is
-performed or claimed by this work.
+evidence for the coherent BYOAI cutover (#545/#546–#554), the post-#582
+remediation follow-up and the owner-gated dev acceptance runbook. It separates
+**verified source readiness** from **owner-approved live acceptance**. No live
+Azure deployment, Entra tenant mutation, SKU change, destructive data cleanup,
+production mutation or billing measurement is performed or claimed by this
+work.
 
-## Baseline and delivery history
+## Baseline and remediation layers
 
 Historical #573 baseline after human merge is `main` commit `1391e60`
-(PRs #564–#572). Stack #581 (#578–#580) was later human-merged to `main` at
-`0c7cc03` (`a9ebc3f`, `6fd4431`, `0c7cc03` merge commits). The current focused
-residual remediation is a single PR on branch `fix/545-byoai-residual-findings`
-targeting `main`; its exact candidate SHA and trigger runs are recorded in the
-PR/#545/#554 handover rather than in this tracked document.
+(PRs #564–#572). Historical stack #581 (#578–#580) was later human-merged to
+`main` at `0c7cc03`, and #582 was human-merged at `6a2bffa` on 2026-12-30.
+Remediation is delivered as focused layers, with human-only merges:
 
-| Historical layer | Issues                 | Final reviewed PR head | Scope                                                                                                                                                                                                                                                                                                                                     |
-| ---------------- | ---------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PR #578          | #547, #548, #549       | `444105d`              | Verified OAuth client-bound grants and independent revocation, create-only memory integrity, target-level media authorization with orphan cleanup, idempotency replay/audit recovery/transcript retry fixes                                                                                                                               |
-| PR #579          | #549, #550, #551, #553 | `016a2fa`              | Explicit DTOs, bounded partition-aware queries/counts, CAS-backed rate limiting, transcript media linkage/version validation, MCP request IDs/ETags/version negotiation, private media blob-URL retrieval, CORS header exposure/range support, integration UI binding/revocation/expiry, OIDC hardening, OpenAPI/generated contracts/docs |
-| PR #580          | #546, #552, #554       | `73b6e13`              | ADR/readiness reconciliation, integrated regression/Bicep/CLI/Playwright-screenshot validation evidence and owner-gate documentation                                                                                                                                                                                                      |
-| Residual PR      | #545, #547–#550, #554  | Current candidate      | Client-bound REST/MCP chronicle discovery, conservative deferred media cleanup safe across independent instances, fenced idempotency recovery with durable per-request evidence and client-scoped memory IDs, calendar-date validation parity across Cosmos/in-memory, and reconciled release evidence                                    |
+| Layer       | Issues                 | Branch / head                                                                                                    | Scope                                                                                                                                                                                                                                                                                                                                     |
+| ----------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR 1 (#578) | #547, #548, #549       | `fix/547-549-byoai-auth-data-integrity` (`444105d`)                                                              | Verified OAuth client-bound grants and independent revocation, create-only memory integrity, target-level media authorization with conservative deferred cleanup, idempotency replay/audit recovery/transcript retry fixes                                                                                                                |
+| PR 2 (#579) | #549, #550, #551, #553 | `fix/549-553-byoai-api-media-oidc` (`016a2fa`)                                                                   | Explicit DTOs, bounded partition-aware queries/counts, CAS-backed rate limiting, transcript media linkage/version validation, MCP request IDs/ETags/version negotiation, private media blob-URL retrieval, CORS header exposure/range support, integration UI binding/revocation/expiry, OIDC hardening, OpenAPI/generated contracts/docs |
+| PR 3 (#580) | #546, #552, #554       | `fix/554-byoai-release-readiness` (`73b6e13`)                                                                    | ADR/readiness reconciliation, integrated regression/Bicep/CLI/Playwright-screenshot validation evidence and owner-gate documentation                                                                                                                                                                                                      |
+| #581/#582   | #547–#554              | `fix/545-byoai-residual-findings` (head `179259d`, human-merged as `6a2bffa` on 2026-12-30)                      | Post-stack residual remediation: client-bound discovery, media failure cleanup safety, exclusive monotonic idempotency claims, historical-date fallback consistency, post-#582 findings below                                                                                                                                             |
+| Follow-up   | #547, #549, #552, #554 | `fix/545-byoai-dev-readiness` (PR and exact final head recorded on #545/#554; avoid self-referential doc hashes) | Delayed media recovery after newer replacement returns a durable audited `409 superseded` conflict without rewriting current media; full 00–23 timestamp validation; Entra/MCP/integration-client deployment settings wired through Bicep/CLI and functions cache fingerprint; offline dev-readiness evidence/runbook                     |
 
 No legacy/internal AI prompt, chat, cadence, Curator/Guardian model, RAG,
 embedding, automatic transcription, application queue, Event Grid, change-feed
 or PostgreSQL runtime path remains in the target source. Manual contribution,
 private media, membership/role/privacy authorization, invite claim, owner
-bootstrap, human moderation/reports, backups/versioning and a single Python
+bootstrap, human moderation/reports, backups/versioning and a single Python 3.11
 Functions API host are preserved. #522 remains deferred until secured BYOAI dev
 validation and rebaselining.
 
 ## Offline validation evidence
 
-Executed locally against the post-#581 residual candidate on 2026-12-30 (Node 26
-toolchain shell with repository lockfiles/venvs; no live Azure calls):
+Executed locally on 2026-12-30 against the follow-up branch from current `main`
+(`6a2bffa`). No live Azure, Entra or billing calls were made:
 
-| Check                                        | Command                                                                                                                                                                                                                                                                                                                                                 | Verified result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backend lint/typecheck/build/format/coverage | `pnpm exec nx run-many -t lint,typecheck,build,format:check,test:coverage -p backends-core,backends-bff --skip-nx-cache`                                                                                                                                                                                                                                | Passed (12/12 targets). 264 Core/BFF tests passed (94 Core, 170 BFF) including the residual regression suite for client-bound REST/MCP discovery, cross-instance deferred media cleanup, durable per-request idempotency evidence/client-scoped memory IDs, fenced takeover/recovery (create/update/media/transcript), and calendar-date parity; Ruff/Pyright/complexity/route policy/format clean; wheels and coverage XML built (Core 85%, BFF 85%).                                                                                                                                    |
-| Residual regression suite                    | `cd backends && uv run --frozen --all-packages --group dev pytest -q bff/tests/test_bff_residual_findings.py bff/tests/test_bff_cosmos_query_optimization.py core/tests/test_media.py`                                                                                                                                                                  | Passed and included in the full backend suite count above. Covers REST/MCP discovery with two clients/disjoint scopes/revocation, independent-storage-service deferred cleanup preserving concurrent media, duplicate/concurrent/partial upload behavior, exclusive stale takeover/fencing, client-scoped memory IDs for identical keys, consecutive keyed updates/intervening mutations/delayed retries using durable per-request evidence, create/media/transcript recovery, and calendar-date/leap-year/fallback/filter/count/pagination parity plus Cosmos regex calendar validation. |
-| Integrated BYOAI readiness                   | `cd backends && uv run --frozen --all-packages --group dev pytest -q bff/tests/test_byoai_cutover_readiness.py`                                                                                                                                                                                                                                         | Included in the 170 BFF test run: manual capture/report/review without AI/event/provider configs, target OpenAPI surfaces/no retired AI routes, and source workspace audit (single API host/no retired dependencies/containers, SWA Free/direct static hosting).                                                                                                                                                                                                                                                                                                                          |
-| BFF synthetic E2E                            | `CI=true pnpm exec nx run backends-bff:e2e --skip-nx-cache`                                                                                                                                                                                                                                                                                             | Passed (8 passed; 4 dependency tasks including Core/BFF builds and shell/dashboard builds).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Web tests/coverage                           | `pnpm exec nx run-many -t test:coverage -p ts-lib-domain,ts-lib-api-client,web-lib-auth,web-lib-ui,ci-dashboard,web-shell,web-dashboard,web-timeline,web-capture,web-integrations,web-review,web-admin,web-admin-invite-claim,web-perf,@memorywell/web-plugin,@memorywell/api-plugin,@memorywell/nx-bicep,@memorywell/ts-lib-api-types --skip-nx-cache` | All 17 projects with coverage target passed (ts-lib-api-types has no test target). Includes authenticated media blob-URL resolution/cache/clear-on-session, OIDC issuer/ID-token/state/nonce/PKCE/logout fail-closed checks, integration binding/revocation/expiry UI, role/privacy/media/timeline/dashboard/capture flows and API/mock generators.                                                                                                                                                                                                                                       |
-| Web builds                                   | `pnpm exec nx run-many -t build -p web-shell,web-dashboard,web-timeline,web-capture,web-integrations,web-review,web-admin,web-admin-invite-claim,ci-dashboard --skip-nx-cache`                                                                                                                                                                          | Passed (9/9 projects); web-shell output includes runtime config before bootstrap and direct-host static config.                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Web E2E behavior + screenshots               | `WEB_E2E_SCREENSHOTS=1 CI=true pnpm exec nx run-many -t e2e -p web-shell,web-capture,web-integrations,web-review,web-admin,web-admin-invite-claim,web-dashboard,web-timeline --skip-nx-cache`                                                                                                                                                           | All 8 app suites passed (16/16 tasks). Synthetic screenshot matrix generated and passed responsive/layout assertions: 230 PNGs across 8 apps × `desktop-chrome`/`ipad-gen-7`/`pixel-7` × light/dark states under `dist/.playwright/screenshots` (local verification artifacts, not committed).                                                                                                                                                                                                                                                                                            |
-| Go CLI                                       | `pnpm exec nx run-many -t lint,test,test:coverage -p memwell-cli --skip-nx-cache`                                                                                                                                                                                                                                                                       | Passed (4/4 tasks); covers provision/publish runtime-config validation, no linked backend/SWA SKU fallback, seed/verify-seed, backup verify without PostgreSQL, validate probes and infra wiring guard.                                                                                                                                                                                                                                                                                                                                                                                   |
-| CI CLI                                       | `pnpm exec nx run ci-cli:setup-tools` once, then `pnpm exec nx run-many -t lint,test,test:coverage -p ci-cli --skip-nx-cache`                                                                                                                                                                                                                           | Passed (4/4 tasks; 379 Python tests + Vitest, coverage XML, complexity/TypeScript evaluator checks). Note: local workspace must have no leftover `dist/.playwright` JUnit before the no-op report test; generated E2E artifacts are cleaned before running this check.                                                                                                                                                                                                                                                                                                                    |
-| Bicep                                        | `pnpm exec nx run infra:build`, `pnpm exec nx run infra:lint`, `pnpm exec nx run infra:format:check`                                                                                                                                                                                                                                                    | Passed; target templates compile/lint/format with one BFF host, SWA Free default, target containers/backups and no retired Workers/Event Grid/queues/PostgreSQL/vector modules.                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Documentation/format                         | `pnpm docs:dup`, `pre-commit run --files <changed files>`                                                                                                                                                                                                                                                                                               | Passed; 0 documentation clones and clean whitespace/format/JSON/YAML hooks.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| SWA/static/media source checks               | Included in BFF/readiness, Go CLI, API-client/UI tests                                                                                                                                                                                                                                                                                                  | Runtime config explicit HTTPS API origin + issuer/client/redirect/logout/scopes fail-closed; no linked `/api` proxy or `/.auth`; private media fetched with bearer headers into cached `blob:` URLs (never token query params), ranges + private cache headers supported, CORS exposes required headers to allowlisted origins only, object URLs revoked on logout/identity switch.                                                                                                                                                                                                       |
+| Check                                        | Command                                                                                                                                                                                                                                         | Verified result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backend lint/typecheck/build/format/coverage | `pnpm exec nx run-many -t lint,typecheck,build,format:check,test:coverage -p backends-core,backends-bff --skip-nx-cache`                                                                                                                        | Passed (10/10 tasks). 269 tests passed: 175 BFF + 94 Core. Coverage: BFF 87.67% lines / 76.88% branches, Core 89.10% lines / 73.58% branches. Ruff, Pyright, route-policy, complexity and format checks clean. New regressions cover delayed photo/audio retries after a different client replaces media, durable superseded conflict/audit/replay, late-day 20–23 `createdAt`, invalid 24+/minute/second/offset timestamps, Cosmos regex parity and integration-client allowlist enforcement. |
+| BFF synthetic E2E                            | `CI=true pnpm exec nx run backends-bff:e2e --skip-nx-cache`                                                                                                                                                                                     | Passed (5/5 tasks).                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Targeted web auth/UI/media/build checks      | `CI=true pnpm exec nx run-many -t test -p web-lib-auth,web-lib-ui,web-shell,web-integrations --skip-nx-cache`; `pnpm exec nx run-many -t build -p web-shell,web-integrations --skip-nx-cache`; `pnpm exec nx run web-perf:test --skip-nx-cache` | Web unit suites 4/4 passed (OIDC issuer/ID-token/state/nonce/PKCE/logout, bearer direct API, private media blob-URL/cache/cleanup, integration grant UI); web-shell/web-integrations builds 2/2 passed; performance harness fixtures 1/1 passed.                                                                                                                                                                                                                                               |
+| Go CLI, provisioning and packaging           | `pnpm exec nx run-many -t lint,test,test:coverage -p memwell-cli --skip-nx-cache`                                                                                                                                                               | Passed (4/4 tasks); includes provision/publish runtime-config fail-closed validation, Python Core wheel/requirements staging, source fingerprint invalidation for deployment settings, seed/verify/backup/validate and infra wiring guards.                                                                                                                                                                                                                                                    |
+| Bicep                                        | `pnpm exec nx run infra:build`; `pnpm exec nx run infra:lint`; `pnpm exec nx run infra:format:check`                                                                                                                                            | Passed; one Python 3.11 BFF host, SWA Free default, target Cosmos containers/RBAC/private-media storage, no Workers/Event Grid/queues/PostgreSQL/vector modules; Entra discovery/MCP/integration-client settings wired.                                                                                                                                                                                                                                                                        |
+| CI CLI / workflow contracts                  | `pnpm exec nx run ci-cli:setup-tools`; `pnpm exec nx run ci-cli:lint`; `pnpm exec nx run ci-cli:test --skip-nx-cache`                                                                                                                           | Lint passed; 379 Python unittest cases + Vitest passed after removing generated `dist/.playwright` JUnit from the local BFF E2E run (documented test-fixture sensitivity, not a source failure). Workflow edits remain valid.                                                                                                                                                                                                                                                                  |
+| Documentation/format                         | `pnpm docs:dup`; `pre-commit run --files <changed files>`                                                                                                                                                                                       | 0 documentation clones; changed-file pre-commit hooks pass (re-run reported in PR/issue handover).                                                                                                                                                                                                                                                                                                                                                                                             |
+| Packaging/runtime/dependency audit           | Source inspection plus CLI/packaging tests                                                                                                                                                                                                      | Single `backends/bff` Python 3.11 Functions v2 runtime (`host.json`, `function_app.py`, pinned `requirements.txt`, shared `memorywell_core` wheel). No `openai`, `azure-eventgrid`, `azure-storage-queue`, `psycopg` driver, pgvector or retired AI SDK in Core/BFF project manifests or BFF requirements; the only `psycopg2` string is Azure Monitor's transitive `opentelemetry-instrumentation-psycopg2` instrumentation package, not a database driver.                                   |
+| SWA/static/media source checks               | Included in BFF/readiness, Go CLI, API-client/UI tests                                                                                                                                                                                          | Runtime config explicit HTTPS API origin + issuer/client/redirect/logout/scopes fail-closed; no linked `/api` proxy or `/.auth`; private media fetched with bearer headers into cached `blob:` URLs (never token query params), ranges + private cache headers supported, CORS exposes required headers to allowlisted origins only, object URLs revoked on logout/identity switch.                                                                                                            |
 
-## Historical #581 remote CI/Sonar evidence and residual candidate gate
+## Current-head remote CI/Sonar evidence
 
-Historical #581 PR heads were reviewed on 2026-12-29 and independently shown to
-pass Required and SonarCloud Code Analysis; all three were subsequently
-human-merged into `main` at `0c7cc03`:
+Historical stack candidates were watched on their exact pushed heads on
+2026-12-29 with blocking `./tools/shims/ci_pr-watch`:
 
-| PR                                                           | Final reviewed head                        | Base           | Required                                                                                         | SonarCloud Code Analysis                                                               |
+| PR                                                           | Candidate head                             | Base           | Required                                                                                         | SonarCloud Code Analysis                                                               |
 | ------------------------------------------------------------ | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
 | [#578](https://github.com/peterjokumsen/memorywell/pull/578) | `444105dd27719e55593fdf41814e7da4489aafb2` | `main@1391e60` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52616032249/job/162820389254) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=578) |
 | [#579](https://github.com/peterjokumsen/memorywell/pull/579) | `016a2fae64976b5af3a8cd8c5609afc4dc8853ff` | `#578@444105d` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52616353736/job/162825552854) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=579) |
 | [#580](https://github.com/peterjokumsen/memorywell/pull/580) | `73b6e13ae3885393c9f46f220f4b35430e717762` | `#579@016a2fa` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52618345955/job/162828949006) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=580) |
+| [#582](https://github.com/peterjokumsen/memorywell/pull/582) | `179259d5da6d72c77257deabb9f2f9723f4329c3` | `main@0c7cc03` | [SUCCESS](https://github.com/peterjokumsen/memorywell/actions/runs/52692387982/job/163073604100) | [SUCCESS](https://sonarcloud.io/dashboard?id=peterjokumsen_memorywell&pullRequest=582) |
 
-Those results are historical stack evidence, not acceptance of the residual
-findings. The single residual PR targets `main`; local verification above does
-not replace exact current-head `Required` and `SonarCloud Code Analysis` runs
-on its pushed candidate. The implementing agent watches and remediates those
-checks within the repository three-attempt cap; exact candidate SHA, check
-links and remediation records are maintained in the PR/#545/#554 handover
-comments. Human review and merges remain owner-only.
+PR #582 is human-merged into `main` (`6a2bffa`) and is the development baseline
+only. Its remediation budget was exhausted and its reported local evidence
+(264 backend tests, 8/8 BFF E2E) was reviewer-reported, not independently
+rerun. The focused follow-up PR on `fix/545-byoai-dev-readiness` fixes the two
+remaining narrow findings and wires/validates dev configuration; its exact
+final head and current-head Required/SonarCloud links are recorded in the PR
+and #545/#554 handover comments after push so this document does not require a
+self-referential commit. Human review and merges remain owner-only; no gates
+are weakened.
 
-### Open offline/owner-gated acceptance items
+## Post-#582 dev readiness plan (owner-gated)
 
-The following remain explicitly unverified or require owner approval and are not
-claimed as complete:
+### Merge/deployment safety
 
-- Live Entra External ID tenant/app registrations (`ENTRA_EXTERNAL_ID_ISSUER`,
-  `ENTRA_API_CLIENT_ID`, `ENTRA_SPA_CLIENT_ID`, `ENTRA_TENANT_ID`,
-  `INTEGRATION_ALLOWED_CLIENT_IDS`), real browser/MSAL-compatible login, consent,
-  MCP harness OAuth/tool smoke and legacy identity `(iss, sub)` export/
-  reconciliation. Source tests use synthetic JWKS/tokens/headers and documented
-  standards-compliant OIDC implementation.
-- Owner-approved dev then staging provisioning/deployment, real CORS/ingress/
-  redirect verification, SWA Free quota/TLS/custom-domain/staging-environment
-  validation (or recorded Standard fallback with exact blocker/cost), and live
-  synthetic acceptance.
-- Live isolated Cosmos/Blob/Key Vault restore drill, measured RPO/RTO, backup/
-  export verification and rollback rehearsal.
-- Actual resource inventory and owner-approved cleanup/retirement of legacy
-  Workers, Event Grid, queues/DLQ, PostgreSQL, vector indexes/obsolete
-  containers/fields and legacy Container App/ACR; Bicep omission is not
-  deletion. Existing dev/staging data and backups remain untouched.
-- Measured before/after billing (`memwell cost --days 30 --format json`) and
-  actual savings statement; cost figures remain directional projections.
-- Current-head remote GitHub `Required` and `SonarCloud Code Analysis` results
-  for the pushed residual PR candidate. Local validation above does not replace
-  those checks; the implementing agent watches and remediates current-head CI/
-  Sonar within the repository three-attempt cap before handover.
+No workflow automatically provisions or deploys dev on a `main` merge.
+`.github/workflows/ci.yml`, `sonar.yml` and `release.yml` validate/release
+source; `staging-lifecycle.yml` is manual and staging-only;
+`performance-benchmark.yml` is manual/read-only; `teardown.yml` only removes
+allowlisted disposable dev/synthetic staging resources. Follow-up merge
+therefore does not deploy; live dev steps below require explicit owner approval.
 
-## Cutover runbook and rollback
+### Entra External ID, MCP and browser configuration
 
-1. **Human review and merge** the residual PR after current-head
-   Required/Sonar checks pass (no agent merges). #581 is already merged; keep
-   the documented rollback and owner approval boundaries.
-2. **Owner provisions External ID per environment** (dev first, staging next):
-   dedicated external tenant, public SPA PKCE client with exact
-   `https://<web-host>/` redirect/logout URIs, API audience/scopes with
-   `access_as_user` and contributor scopes, configured integration client IDs,
-   no client secrets/paid M2M. Set variables in
-   [AUTH_IDENTITY.md](AUTH_IDENTITY.md) and [CI_TEARDOWN.md](CI_TEARDOWN.md).
-3. **Pre-cleanup inventory and baseline:** run read-only `memwell cost --days 30
---format json`, `memwell validate resources`, `memwell backup verify` and
-   resource inventory. Export/reconcile legacy identity mappings and required
-   legacy data; retain backups/exports. Existing unbound grants must be
-   re-consented and are never widened automatically.
-4. **Owner-approved dev cutover:** provision with `SWA_SKU=Free` default, deploy
-   BFF/web and verify direct OIDC login/logout/redirect, generated runtime
-   config, CORS allow/deny and spoofed-header rejection, manual capture/
-   timeline/private media playback (blob URLs, ranges, cleanup on signout)/
-   report/review, invite/membership/role downgrade, cross-household/private
-   denial, `/api/v1` DTO/idempotency/conflict/audit/rate-limit behavior,
-   transcript media linkage, MCP protocol/request-ID/ETag/grants/revocation and
-   `/api/health`/`/api/ready`. Validate SWA Free assets/federation/SPA/PWA and
-   domain/TLS constraints.
-5. **Owner-approved staging validation:** run staging lifecycle dry-run then
-   provision/deploy with protected synthetic validation; preserve private
-   Cosmos/Blob networking, BFF VNet integration, backups/soft-delete, Key Vault
-   protections and budget alerts. If SWA Free has a reproducible blocking
-   limit, set `SWA_SKU=Standard` and record exact blocker/cost/next steps in
-   #553 before proceeding.
-6. **Owner-approved cleanup and cost capture:** follow
-   [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.md) stages
-   (inventory/export/verify → dev → staging → cleanup). Capture matching
-   before/after cost windows and restore-drill evidence; never report projected
-   savings as measured.
-7. **Rollback:** redeploy the previous validated template/artifact revision,
-   retain the single-BFF bearer path (or temporarily restore prior revision),
-   preserve canonical Cosmos data, media originals and backups. Source cutover
-   does not delete live retired resources, so rollback does not require
-   recreating Workers/Event Grid/queues/PostgreSQL. If destructive cleanup has
-   occurred, restore from verified backup/export first.
+Owner actions (not performed by this source PR; no tenant creation/mutation or
+secrets committed):
 
-## Safe dev data cleanup and recovery
+1. Create/confirm a dedicated **Entra External ID external tenant** for dev
+   (separate from workforce/staging/prod; no premium add-ons, SMS, paid M2M or
+   client secrets). Record `ENTRA_TENANT_ID` and the exact v2 issuer
+   (`https://<tenant>.ciamlogin.com/<tenant-id>/v2.0`).
+2. Register a **public SPA client** (authorization code + PKCE S256, no
+   secret) with redirect and post-logout redirect URI exactly
+   `https://<web-host>/`. Record its client ID as `ENTRA_SPA_CLIENT_ID`.
+3. Register/expose the **API app** with Application ID URI
+   `api://<api-client-id>`, audience/client ID `ENTRA_API_CLIENT_ID`, and
+   delegated scopes `access_as_user` (browser) plus contributor scopes
+   `memory.read`, `memory.write`, `media.read`, `media.write`,
+   `transcript.write`. Configure optional `INTEGRATION_ALLOWED_SCOPES` to the
+   least-privilege subset for dev.
+4. For each external AI/MCP client to be granted access, register a public
+   OAuth client supporting OAuth discovery/PKCE as supported by the harness and
+   add its client ID to `INTEGRATION_ALLOWED_CLIENT_IDS`. The API token must
+   target the MemoryWell audience; ID tokens, app-only tokens, wrong
+   tenant/issuer/audience, unbound/legacy grants and spoofed
+   `x-ms-client-principal` headers fail closed. Grant consent/revocation is
+   managed only by the signed-in browser (`/api/v1/grants`), never by external
+   clients.
+5. Client/API/tenant/JWKS/discovery/MCP settings are provisioned into BFF app
+   settings through Bicep/CLI: `ENTRA_EXTERNAL_ID_ISSUER`,
+   `ENTRA_API_CLIENT_ID`, `ENTRA_SPA_CLIENT_ID` (publish-time browser config),
+   `ENTRA_TENANT_ID`, `ENTRA_JWKS_URI`, `ENTRA_DISCOVERY_URL`,
+   `MCP_RESOURCE_URL`, `MCP_AUTHORIZATION_SERVERS`,
+   `INTEGRATION_ALLOWED_SCOPES`, `INTEGRATION_ALLOWED_CLIENT_IDS` and
+   `CORS_ALLOWED_ORIGINS`. Changes to these values invalidate the functions
+   provisioning fingerprint. Set `CORS_ALLOWED_ORIGINS` to the exact HTTPS SWA
+   origin (no wildcard); `MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN`
+   are optional publish overrides that must match the deployed HTTPS origins.
+   Keep `ENABLE_DEV_SYNTHETIC_USERS=false` for real Entra dev acceptance.
+
+**Identity migration requirements:** existing/legacy dev data may use
+workforce or synthetic identities. Export `contributors`, `integrationGrants`,
+`instance/owner` and invites before any owner-approved migration/re-provision.
+Map each person only to a verified Entra `(iss, sub)` pair
+(`identityProvider`, `userId`); never match by email or display name. Legacy
+claims or grants without a matching verified client/caller are rejected and
+must be re-consented, never widened automatically. Owner bootstrap/repair must
+use the verified issuer and token `sub`; existing invariant/single-owner
+guards and explicit rollback/backups remain in force.
+
+### Dev environment configuration and permissions
+
+1. Copy `.env.example` to the ignored `.env` and set `BASE_NAME` (default
+   `memwell`), `ENVIRONMENT=dev`, `LOCATION` (default `westeurope`),
+   `SUBSCRIPTION_ID`, `DEVELOPER_OBJECT_ID` (signed-in user object ID; grants
+   scoped Cosmos Data Contributor for operator tooling), the Entra/MCP values
+   above, `CORS_ALLOWED_ORIGINS=https://<swa-host>`, and `SWA_SKU=Free`
+   (default; only switch to `Standard` with a recorded owner-approved blocker).
+   `COSMOS_MODE` defaults to `serverless`; `ENABLE_DEV_SYNTHETIC_USERS=false`.
+2. Required permissions for the owner-authorized operator: permission to create
+   the resource group and deploy subscription-scoped Bicep for dev (resource
+   group, role assignments at the dev RG/shared scope, Storage, Cosmos,
+   Key Vault, monitored resources, Flex Consumption Function App, SWA), Key
+   Vault access to grant/read during dev provisioning, `az login` for the
+   target subscription, `func` Azure Functions Core Tools for remote-build
+   publish, and Go/pnpm toolchains for the repository CLI (`pnpm install`,
+   `cd backends && uv sync --frozen --all-packages --all-groups`). No stored
+   cloud secrets or paid M2M credentials are required. For read-only cost
+   capture the identity also needs Cost Management Reader; telemetry ingestion
+   checks need Log Analytics Reader.
+3. Offline/binary checks before any mutation:
+   `pnpm exec nx run memwell-cli:build`,
+   `./tools/shims/memwell validate bicep`,
+   `./tools/shims/memwell backup --help`/unit checks, and
+   `./tools/shims/memwell provision all --dry-run` (prints the planned actions
+   without mutation). For a fresh subscription run the foundation-only preview
+   first (`./tools/shims/memwell provision env --only foundation --action
+what-if`) because dependent what-if cascades need saved outputs; for an
+   existing deployment use `./tools/shims/memwell provision all --action
+what-if`. Stop if Azure reports unexpected replacement, destructive drift,
+   paid SKU changes, narrowed security or a failed gate.
+
+### Owner-approved dev provisioning, smoke and rollback
+
+Run only after explicit authorization and the follow-up PR is human-merged:
+
+1. **Provision/deploy from current `main`** (clean path, no manual workarounds):
+   `./tools/shims/memwell provision all --yes` (optionally pass
+   `--initial-owner-provider <issuer> --initial-owner-user-id <sub>` when the
+   verified dev owner identity is known; otherwise bootstrap after deploy with
+   `memwell owner bootstrap --identity-provider <issuer> --user-id <sub>`).
+   This provisions shared budget/RG plus dev foundation/databases/functions,
+   publishes the single BFF and web artifacts, and runs post-deploy probes.
+   `./tools/shims/memwell provision env --ignore-cache` is the targeted
+   re-run if a phase was changed. Provisioning must not require manual Cosmos
+   tag repairs, manual SQL grants, retired Workers/queues/PostgreSQL, or
+   out-of-band app settings.
+2. **Read-only platform smoke:** `./tools/shims/memwell validate resources`,
+   `./tools/shims/memwell validate telemetry` (may require recent traffic),
+   `./tools/shims/memwell check state`, `./tools/shims/memwell backup verify`
+   and `./tools/shims/memwell cost --days 30 --format json`. Verify `/api/health`
+   returns `ok` and `/api/ready` returns available (or documented readiness),
+   SWA root returns HTTP 200, BFF OpenAPI direct request returns 200/401 as
+   configured, and `az staticwebapp show` reports `sku.name=Free` with no
+   linked backend `/api` assumption (an accidental SWA `/api/*` route returns
+   404; the browser uses the direct HTTPS BFF base URL from generated
+   `memorywell-config.js`). Verify telemetry connection/settings, Log Analytics
+   daily cap (1 GB) and recent ingestion.
+3. **Browser/auth/merge acceptance (synthetic data only):** sign in with the
+   External ID owner via OIDC PKCE, confirm session `ready` after owner
+   bootstrap/household setup, logout clears tokens/media object URLs; create a
+   manual memory and confirm timeline/card rendering; upload synthetic photo
+   and audio and verify private media renders through bearer-authenticated
+   direct API (ranges/cache headers, cross-origin allowed origin, denied foreign
+   origin/private/deleted/unauthenticated reads); report/review a memory and
+   alias review; invite a second synthetic contributor, claim invite, verify
+   membership/roles/observer limits, household isolation, role downgrade and
+   owner-only administration. Confirm `x-ms-client-principal` spoofing without
+   a valid token fails closed when synthetic users are disabled.
+4. **Contributor API/MCP acceptance:** obtain a delegated external client token
+   for a configured allowlisted client, verify
+   `GET /api/.well-known/oauth-protected-resource` returns the expected
+   resource/scopes and `401` challenge; call `get_my_chronicles` through REST
+   and `/api/mcp` for client A and client B (disjoint grants), verify
+   confirmation-required mutations, ETag/conflict/idempotency replay including
+   media supersession, independent revocation of client A (client B unaffected),
+   cross-household/private/role/scope denials and no unauthorized metadata.
+   Record tested harness versions and unsupported/blocked harnesses honestly;
+   no paid AI calls.
+5. **Backup/restore and rollback:** preserve the last validated template and
+   artifact revision; no live cleanup is required for rollback because source
+   omission does not delete live resources. `memwell backup verify` checks
+   Cosmos continuous/periodic backup retention, Key Vault soft delete (prod
+   purge protection) and Blob versioning/soft delete. A destructive restore
+   drill or cleanup requires separate explicit owner approval; see
+   [BACKUP_RESTORE.md](BACKUP_RESTORE.md) and
+   [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.md). On live
+   regression, redeploy the previous validated revision/artifacts or revert the
+   template change; restore canonical Cosmos/originals from verified backup
+   before any destructive cleanup. Never delete family data, originals or
+   required backups for cost.
+6. **Read-only performance baseline for #522:** after secured dev validation,
+   run `PERF_BASE_URL=https://<dev-host> PERF_RUN_ID=<id>
+PERF_DEPLOYMENT_REVISION=<sha> pnpm exec nx run web-perf:perf` (public; optional
+   owner-provided auth state outside the repo for authenticated journeys) per
+   [PERFORMANCE.md](PERFORMANCE.md). Cold/warm/idle-first cohorts, sanitized
+   reports and telemetry gaps are recorded; #522 remains deferred until this
+   secured baseline exists and the owner resumes it.
+
+### Safe dev data cleanup and recovery
 
 - Dev is disposable/synthetic (`Lifecycle=disposable`, `DataClass=synthetic`);
   use `./tools/shims/memwell teardown --dry-run --purge-vault`, then approved
@@ -154,53 +239,89 @@ claimed as complete:
   fields without PostgreSQL. Existing legacy containers/data remain until
   owner-approved export/cleanup per [DB_SCHEMA_CURRENT.md](DB_SCHEMA_CURRENT.md)
   and [INFRASTRUCTURE_RETIREMENT.md](INFRASTRUCTURE_RETIREMENT.md).
+- Failed-upload recovery deliberately leaves unreferenced content-addressed
+  blobs rather than risking deletion of linked/concurrently linked originals.
+  Inventory orphan candidates read-only and record retention/cost impact before
+  any separately owner-approved reference-aware cleanup (#552).
 - Recovery follows [BACKUP_RESTORE.md](BACKUP_RESTORE.md): Cosmos continuous/
   periodic backup, Blob versioning/soft delete, Key Vault soft delete/purge
   protection; legacy PostgreSQL backup validation is removed from `memwell
 backup verify` because the target no longer depends on it.
 
-## Benchmark, cost and issue reconciliation
+### Owner actions, permissions and potential costs
+
+- **Owner-only/approval gates:** External ID tenant/app creation and secret/
+  policy changes; `.env` values containing real tenant/client IDs; dev
+  provisioning/deployment (may create Azure resources/billable consumption);
+  any SKU change; backup/export restore drill or legacy resource cleanup;
+  staging/production deployment; live harness/MCP verification; paid services.
+- **Potential recurring dev cost drivers (directional only; no measured
+  claim):** Cosmos serverless request/storage/backup overage, private Blob
+  storage/soft-deleted versions, one Flex Consumption BFF with no always-ready
+  instances (scale-to-zero; consumption billing), Log Analytics within the
+  configured 1 GB/day cap/30-day retention, Application Insights/workbook,
+  SWA Free (no fixed charge; no SLA, 2 custom domains, 3 staging envs, 250 MB
+  app limit), Entra External ID core free up to published 50,000 MAU with no
+  premium add-ons, shared budget alerts (default amount 50, alerts only—not a
+  spending cap), and any retained legacy resources until owner-approved
+  cleanup. Verify current Azure regional pricing and capture real 30-day
+  `memwell cost --format json` before/after windows before citing savings.
+- **Rollback artifacts:** retain the last validated source/template revision
+  and generated outputs; no deployment is triggered by merging source. If a
+  live dev step fails, stop before cleanup, preserve logs/telemetry and restore
+  the prior revision/backup plan.
+
+## Open offline/owner-gated acceptance items
+
+The following remain explicitly unverified or require owner approval and are
+not claimed complete:
+
+- Live Entra External ID tenant/app registrations, real browser OIDC/PKCE
+  login/logout, delegated token issuer/audience/tenant/scope checks, external
+  MCP OAuth discovery/consent/revocation and supported harness smoke; legacy
+  identity/grant export and re-consent mapping.
+- Owner-approved dev then staging provisioning/deployment, clean-provisioning
+  evidence without manual workarounds, real CORS/ingress/redirect verification,
+  SWA Free quota/TLS/custom-domain/multi-environment validation (or recorded
+  Standard fallback with exact blocker/cost), and live synthetic acceptance.
+- Live isolated Cosmos/Blob/Key Vault restore drill, measured RPO/RTO, backup/
+  export verification and rollback rehearsal.
+- Actual resource inventory and owner-approved cleanup/retirement of legacy
+  Workers, Event Grid, queues/DLQ, PostgreSQL, vector indexes/obsolete
+  containers/fields and legacy Container App/ACR; Bicep omission is not
+  deletion. Existing dev/staging data and backups remain untouched.
+- Measured before/after billing (`memwell cost --days 30 --format json`) and
+  actual savings statement; cost figures remain directional projections, not
+  measured savings.
+- Current-head remote GitHub Required and SonarCloud Code Analysis results for
+  the follow-up PR head; local validation above does not replace those checks.
+  The implementing agent watches and remediates within the repository
+  three-attempt cap before handover; no gates are weakened.
+
+## Issue reconciliation
 
 - **#522 performance work:** deferred until after secured BYOAI dev validation;
-  existing benchmark docs/harness remain intact. No runtime container,
-  always-ready instance, paid inference, queue or Event Grid dependency was
-  added. Live cold/warm startup and authenticated API benchmarks require
-  owner-approved deployed dev and are not claimed here. Rebaseline #522 after
-  secure dev cutover rather than reviving the stale stack.
+  existing benchmark docs/harness remain intact and offline fixture-tested. No
+  runtime container, always-ready instance, paid inference, queue or Event Grid
+  dependency was added. Live cold/warm startup and authenticated API benchmarks
+  require owner-approved deployed dev and are not claimed here.
 - **#237/#239 cost:** target removes Workers, Event Grid, application queues,
   optional PostgreSQL and paid AI inference; SWA defaults to Free and Entra
   External ID core is free within published MAU limits (no paid add-ons). No
   live billing baseline exists in the repository; capture real 30-day
   `memwell cost --format json` before/after windows and update #237/#239 only
   with observed evidence.
-- **#89 (quality control):** human report/review, retained manual moderation
-  and alias conflict review are source/offline verified; AI Guardian scoring is
+- **#89 quality control:** human report/review, retained manual moderation and
+  alias conflict review are source/offline verified; AI Guardian scoring is
   intentionally retired by #545/#547.
-- **#282 (production readiness):** source packaging, backups, protected
-  profiles, keyless RBAC, monitoring and offline readiness are validated; live
-  staging/production acceptance, External ID setup and owner approvals remain
-  open.
-- **#394/#141 (profiles/teardown):** deployment profile contracts, staged
+- **#282 production readiness:** source packaging, backups, protected profiles,
+  keyless RBAC, monitoring and offline readiness are validated; live staged
+  acceptance, External ID setup and owner approvals remain open.
+- **#394/#141 profiles/teardown:** deployment profile contracts, staged
   allowlists, fail-closed private networking and teardown guards remain in
   force and offline tests pass; no live profile/network/resource change is
   claimed.
-- **#487–#493 (Python migration):** Python 3.11 single runtime and Core/BFF
+- **#487–#493 Python migration:** Python 3.11 single runtime and Core/BFF
   workspace are preserved; `backends/workers` and obsolete queue/Event Grid/
   PostgreSQL/pgvector packages are retired by #552. Historical evidence remains
   in [PYTHON_MIGRATION.md](PYTHON_MIGRATION.md) and ADR 0007.
-
-## Remaining blockers / next owner approvals
-
-- Approve and configure Entra External ID dev/staging tenants, SPA/API clients,
-  redirect/logout URIs, CORS origins, integration client allowlist and
-  contributor scopes; complete live identity/consent/MCP harness verification.
-- Approve dev then staging provisioning/deployment and run live acceptance,
-  including SWA Free quota/domain/TLS verification or recorded Standard
-  fallback.
-- Approve legacy identity/grant export reconciliation and re-consent, backup/
-  export verification, isolated restore drill and rollback rehearsal.
-- Approve live retirement/cleanup of obsolete Azure resources and capture
-  actual before/after billing; no savings claim until measured.
-- Watch and resolve any current-head PR Required/Sonar findings without
-  weakening gates within the three-attempt remediation limit; human merges
-  remain owner-only.
