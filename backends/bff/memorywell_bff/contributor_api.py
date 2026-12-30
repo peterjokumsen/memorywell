@@ -34,6 +34,7 @@ from .adapters import BffDocumentStore
 from .authorization import BffAuthorizationService
 from .models import (
     BffResult,
+    BffVersionedDocument,
     MemoryCollectionQuery,
     MemoryQueryVisibility,
     is_deleted,
@@ -669,39 +670,14 @@ class ContributorApiService:
         operation: str,
         digest: str,
     ) -> dict[str, Any] | None:
-        if existing.get("status") != "pending":
-            return None
-        if existing.get("requestDigest") != digest:
+        if existing.get("status") != "pending" or existing.get("requestDigest") != digest:
             return None
         now = utc_now()
         if not _pending_lease_expired(existing, now):
             return None
-        owner = str(uuid.uuid4())
-
-        def take_over(document: dict[str, Any]) -> dict[str, Any] | None:
-            if document.get("status") != "pending" or document.get("requestDigest") != digest:
-                return None
-            if not _pending_lease_expired(document, now):
-                return None
-            replacement = dict(document)
-            replacement["operation"] = operation
-            replacement["key"] = key
-            replacement["createdAt"] = iso(now)
-            replacement["recoveredAt"] = iso(now)
-            replacement.update(_new_lease_document(now, owner))
-            return replacement
-
-        recovered = await self._store.mutate_entity_async(
-            "idempotencyKeys", doc_id, principal.user_id, take_over
+        return await self._mutate_pending_claim(
+            existing, doc_id, principal, key, operation, digest, now, require_expired=True
         )
-        if not isinstance(recovered, dict) or recovered.get("leaseOwner") != owner:
-            return None
-        return {
-            "digest": digest,
-            "status": "pending",
-            "recovered": True,
-            "leaseOwner": owner,
-        }
 
     async def _claim_pending_for_recovery(
         self,
@@ -714,20 +690,40 @@ class ContributorApiService:
     ) -> dict[str, Any] | None:
         if existing.get("status") != "pending" or existing.get("requestDigest") != digest:
             return None
-        observed_owner = read_string(existing, "leaseOwner")
-        observed_expires = read_string(existing, "leaseExpiresAt")
-        observed_created = read_string(existing, "createdAt")
-        now = utc_now()
+        return await self._mutate_pending_claim(
+            existing, doc_id, principal, key, operation, digest, utc_now(), require_expired=False
+        )
+
+    async def _mutate_pending_claim(
+        self,
+        existing: dict[str, Any],
+        doc_id: str,
+        principal: AuthenticatedPrincipal,
+        key: str,
+        operation: str,
+        digest: str,
+        now: datetime,
+        *,
+        require_expired: bool,
+    ) -> dict[str, Any] | None:
+        observed = (
+            read_string(existing, "leaseOwner"),
+            read_string(existing, "leaseExpiresAt"),
+            read_string(existing, "createdAt"),
+        )
         owner = str(uuid.uuid4())
 
         def take_over(document: dict[str, Any]) -> dict[str, Any] | None:
             if document.get("status") != "pending" or document.get("requestDigest") != digest:
                 return None
-            if read_string(document, "leaseOwner") != observed_owner:
-                return None
-            if read_string(document, "leaseExpiresAt") != observed_expires:
-                return None
-            if read_string(document, "createdAt") != observed_created:
+            if require_expired:
+                if not _pending_lease_expired(document, now):
+                    return None
+            elif (
+                read_string(document, "leaseOwner"),
+                read_string(document, "leaseExpiresAt"),
+                read_string(document, "createdAt"),
+            ) != observed:
                 return None
             replacement = dict(document)
             replacement["operation"] = operation
@@ -1377,20 +1373,22 @@ class ContributorApiService:
             )
         )
 
-    async def _recover_committed_create(
+    async def _authorized_committed_memory(
         self,
         principal: AuthenticatedPrincipal,
         context: dict[str, Any],
         chronicle_id: str,
-        key: str | None,
+        memory_id: str,
         doc_id: str | None,
         idem: dict[str, Any] | None,
         request_id: str,
-    ) -> BffResult | None:
+        *,
+        operation: str,
+        resource_type: str,
+    ) -> tuple[BffVersionedDocument, str] | BffResult | None:
         digest = _pending_idem_digest(idem)
-        if doc_id is None or key is None or digest is None:
+        if doc_id is None or digest is None:
             return None
-        memory_id = self._memory_id_for_key(principal, key)
         current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
         if current is None or is_deleted(current.document):
             return None
@@ -1411,12 +1409,41 @@ class ContributorApiService:
                 principal,
                 denied,
                 request_id,
-                operation=_OP_MEMORIES_CREATE,
-                resource_type="memory",
+                operation=operation,
+                resource_type=resource_type,
                 resource_id=memory_id,
                 context=context,
                 chronicle_id=chronicle_id,
             )
+        return current, digest
+
+    async def _recover_committed_create(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        key: str | None,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+    ) -> BffResult | None:
+        if doc_id is None or key is None:
+            return None
+        memory_id = self._memory_id_for_key(principal, key)
+        state = await self._authorized_committed_memory(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+        )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
         if (
             await self._prepare_recovery_lease(
                 principal, doc_id, idem, _OP_MEMORIES_CREATE, key, digest
@@ -1473,35 +1500,20 @@ class ContributorApiService:
         idem: dict[str, Any] | None,
         request_id: str,
     ) -> BffResult | None:
-        digest = _pending_idem_digest(idem)
-        if doc_id is None or key is None or digest is None:
-            return None
-        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
-        if current is None or is_deleted(current.document):
-            return None
-        if read_string(current.document, "idempotencyDigest") != _idempotency_marker(
-            doc_id, digest
-        ):
-            return None
-        denied = await self._authorize_memory_document(
+        state = await self._authorized_committed_memory(
             principal,
-            "memories",
-            "PATCH",
-            context["householdId"],
-            current.document,
+            context,
             chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
         )
-        if denied is not None:
-            return await self._finish_input_error(
-                principal,
-                denied,
-                request_id,
-                operation=_OP_MEMORIES_UPDATE,
-                resource_type="memory",
-                resource_id=memory_id,
-                context=context,
-                chronicle_id=chronicle_id,
-            )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
         if (
             await self._prepare_recovery_lease(
                 principal, doc_id, idem, _OP_MEMORIES_UPDATE, key, digest
@@ -1559,38 +1571,23 @@ class ContributorApiService:
         idem: dict[str, Any] | None,
         request_id: str,
     ) -> BffResult | None:
-        digest = _pending_idem_digest(idem)
-        if doc_id is None or key is None or digest is None:
-            return None
-        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
-        if current is None or is_deleted(current.document):
-            return None
-        if read_string(current.document, "idempotencyDigest") != _idempotency_marker(
-            doc_id, digest
-        ):
-            return None
+        state = await self._authorized_committed_memory(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEDIA_ATTACH,
+            resource_type="media",
+        )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
         payload = _media_result_from_memory(current.document, content_hash)
         if payload is None:
             return None
-        denied = await self._authorize_memory_document(
-            principal,
-            "memories",
-            "PATCH",
-            context["householdId"],
-            current.document,
-            chronicle_id,
-        )
-        if denied is not None:
-            return await self._finish_input_error(
-                principal,
-                denied,
-                request_id,
-                operation=_OP_MEDIA_ATTACH,
-                resource_type="media",
-                resource_id=memory_id,
-                context=context,
-                chronicle_id=chronicle_id,
-            )
         if (
             await self._prepare_recovery_lease(
                 principal, doc_id, idem, _OP_MEDIA_ATTACH, key, digest
