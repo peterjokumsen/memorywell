@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import hashlib
 import json
@@ -9,8 +10,8 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from memorywell_core.alias_rules import display_alias_for
@@ -23,6 +24,7 @@ from memorywell_core.integrations import (
     SCOPE_TRANSCRIPT_WRITE,
     GrantAuthorization,
     IntegrationGrantService,
+    grant_client_matches,
 )
 from memorywell_core.persistence import Uuid5
 from memorywell_core.security import AuthenticatedPrincipal, MemoryWellRole
@@ -32,9 +34,12 @@ from .adapters import BffDocumentStore
 from .authorization import BffAuthorizationService
 from .models import (
     BffResult,
+    BffVersionedDocument,
     MemoryCollectionQuery,
     MemoryQueryVisibility,
+    has_idempotency_evidence,
     is_deleted,
+    merge_idempotency_evidence,
     parse_memory_filter_time,
     read_string,
 )
@@ -64,6 +69,8 @@ _FORBIDDEN_FIELDS = frozenset(
         "createdBy",
         "scopes",
         "integrationId",
+        "idempotencyDigest",
+        "idempotencyEvidence",
     }
 )
 _MEMORY_FIELDS = frozenset({"text", "date", "topic", "milestone", "tags", "isPrivate"})
@@ -149,6 +156,53 @@ _OP_MEMORIES_UPDATE = "memories.update"
 _OP_MEDIA_ATTACH = "media.attach"
 _OP_MEDIA_GET = "media.get"
 _OP_TRANSCRIPT_SUBMIT = "transcript.submit"
+_IDEMPOTENCY_OWNERSHIP_CHANGED = "Idempotent request ownership changed"
+
+
+def _pending_lease_expired(document: dict[str, Any], now: datetime) -> bool:
+    lease = parse_iso(read_string(document, "leaseExpiresAt"))
+    if lease is not None and lease <= now:
+        return True
+    created = parse_iso(read_string(document, "createdAt"))
+    if created is None:
+        return False
+    return (now - created).total_seconds() >= _IDEMPOTENCY_PENDING_SECONDS
+
+
+def _new_lease_document(now: datetime, owner: str) -> dict[str, str]:
+    return {
+        "leaseOwner": owner,
+        "leaseExpiresAt": iso(now + timedelta(seconds=_IDEMPOTENCY_PENDING_SECONDS)),
+    }
+
+
+def _principal_client_scope(principal: AuthenticatedPrincipal) -> str:
+    return (principal.client_id or "").strip().casefold()
+
+
+def _pending_idem_digest(idem: dict[str, Any] | None) -> str | None:
+    if not isinstance(idem, dict):
+        return None
+    if "existing" in idem:
+        existing = idem.get("existing")
+        if (
+            isinstance(existing, dict)
+            and existing.get("status") == "pending"
+            and existing.get("requestDigest") == idem.get("digest")
+        ):
+            digest = idem.get("digest")
+            return digest if isinstance(digest, str) else None
+        return None
+    if idem.get("status") == "pending" and isinstance(idem.get("digest"), str):
+        return idem["digest"]
+    return None
+
+
+def _pending_idem_lease(idem: dict[str, Any] | None) -> str | None:
+    if not isinstance(idem, dict):
+        return None
+    owner = idem.get("leaseOwner")
+    return owner if isinstance(owner, str) and owner.strip() else None
 
 
 def _json_error(status: int, detail: str) -> BffResult:
@@ -529,7 +583,7 @@ class ContributorApiService:
         key = raw_key.strip()
         if not _IDEMPOTENCY_PATTERN.match(key):
             return None, None, None, _json_error(422, "Invalid Idempotency-Key")
-        client_scope = (principal.client_id or "").strip().casefold()
+        client_scope = _principal_client_scope(principal)
         doc_id = str(
             Uuid5.create(
                 f"idempotency|{principal.identity_provider.lower()}|{principal.user_id}|"
@@ -545,24 +599,47 @@ class ContributorApiService:
         ).hexdigest()
         existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
         if existing is not None:
+            return await self._existing_idempotency(
+                existing, doc_id, principal, key, operation, digest
+            )
+        owner = str(uuid.uuid4())
+        placeholder = self._pending_document(doc_id, principal, key, operation, digest, owner)
+        created = await self._store.create_if_absent_async("idempotencyKeys", placeholder)
+        if not created:
+            existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
+            if existing is not None:
+                return await self._existing_idempotency(
+                    existing, doc_id, principal, key, operation, digest
+                )
+            return (
+                key,
+                doc_id,
+                {"existing": existing, "digest": digest},
+                None,
+            )
+        return (
+            key,
+            doc_id,
+            {"digest": digest, "status": "pending", "leaseOwner": owner},
+            None,
+        )
+
+    async def _existing_idempotency(
+        self,
+        existing: dict[str, Any],
+        doc_id: str,
+        principal: AuthenticatedPrincipal,
+        key: str,
+        operation: str,
+        digest: str,
+    ) -> tuple[str | None, str | None, dict[str, Any] | None, BffResult | None]:
+        if existing.get("status") == "pending" and existing.get("requestDigest") == digest:
             recovered = await self._recover_stale_pending(
                 existing, doc_id, principal, key, operation, digest
             )
             if recovered is not None:
                 return key, doc_id, recovered, None
-            return key, doc_id, {"existing": existing, "digest": digest}, None
-        placeholder = self._pending_document(doc_id, principal, key, operation, digest)
-        created = await self._store.create_if_absent_async("idempotencyKeys", placeholder)
-        if not created:
-            existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
-            if existing is not None:
-                recovered = await self._recover_stale_pending(
-                    existing, doc_id, principal, key, operation, digest
-                )
-                if recovered is not None:
-                    return key, doc_id, recovered, None
-            return key, doc_id, {"existing": existing, "digest": digest}, None
-        return key, doc_id, {"digest": digest, "status": "pending"}, None
+        return key, doc_id, {"existing": existing, "digest": digest}, None
 
     @staticmethod
     def _pending_document(
@@ -571,7 +648,9 @@ class ContributorApiService:
         key: str,
         operation: str,
         digest: str,
+        lease_owner: str,
     ) -> dict[str, Any]:
+        now = utc_now()
         return {
             "id": doc_id,
             "userId": principal.user_id,
@@ -579,7 +658,8 @@ class ContributorApiService:
             "operation": operation,
             "requestDigest": digest,
             "status": "pending",
-            "createdAt": iso(utc_now()),
+            "createdAt": iso(now),
+            **_new_lease_document(now, lease_owner),
         }
 
     async def _recover_stale_pending(
@@ -591,33 +671,163 @@ class ContributorApiService:
         operation: str,
         digest: str,
     ) -> dict[str, Any] | None:
-        if existing.get("status") != "pending":
+        if existing.get("status") != "pending" or existing.get("requestDigest") != digest:
             return None
-        if existing.get("requestDigest") != digest:
-            return None
-        created = parse_iso(read_string(existing, "createdAt"))
         now = utc_now()
-        if created is not None and (now - created).total_seconds() < _IDEMPOTENCY_PENDING_SECONDS:
+        if not _pending_lease_expired(existing, now):
             return None
-        if created is None:
+        return await self._mutate_pending_claim(
+            existing, doc_id, principal, key, operation, digest, now, require_expired=True
+        )
+
+    async def _claim_pending_for_recovery(
+        self,
+        existing: dict[str, Any],
+        doc_id: str,
+        principal: AuthenticatedPrincipal,
+        key: str,
+        operation: str,
+        digest: str,
+    ) -> dict[str, Any] | None:
+        if existing.get("status") != "pending" or existing.get("requestDigest") != digest:
             return None
+        return await self._mutate_pending_claim(
+            existing, doc_id, principal, key, operation, digest, utc_now(), require_expired=False
+        )
+
+    async def _mutate_pending_claim(
+        self,
+        existing: dict[str, Any],
+        doc_id: str,
+        principal: AuthenticatedPrincipal,
+        key: str,
+        operation: str,
+        digest: str,
+        now: datetime,
+        *,
+        require_expired: bool,
+    ) -> dict[str, Any] | None:
+        observed = (
+            read_string(existing, "leaseOwner"),
+            read_string(existing, "leaseExpiresAt"),
+            read_string(existing, "createdAt"),
+        )
+        owner = str(uuid.uuid4())
 
         def take_over(document: dict[str, Any]) -> dict[str, Any] | None:
             if document.get("status") != "pending" or document.get("requestDigest") != digest:
+                return None
+            if require_expired:
+                if not _pending_lease_expired(document, now):
+                    return None
+            elif (
+                read_string(document, "leaseOwner"),
+                read_string(document, "leaseExpiresAt"),
+                read_string(document, "createdAt"),
+            ) != observed:
                 return None
             replacement = dict(document)
             replacement["operation"] = operation
             replacement["key"] = key
             replacement["createdAt"] = iso(now)
             replacement["recoveredAt"] = iso(now)
+            replacement.update(_new_lease_document(now, owner))
             return replacement
 
         recovered = await self._store.mutate_entity_async(
             "idempotencyKeys", doc_id, principal.user_id, take_over
         )
-        if recovered is None:
+        if not isinstance(recovered, dict) or recovered.get("leaseOwner") != owner:
             return None
-        return {"digest": digest, "status": "pending", "recovered": True}
+        return {
+            "digest": digest,
+            "status": "pending",
+            "recovered": True,
+            "leaseOwner": owner,
+        }
+
+    async def _prepare_recovery_lease(
+        self,
+        principal: AuthenticatedPrincipal,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        operation: str,
+        key: str | None,
+        digest: str | None,
+    ) -> str | None:
+        if doc_id is None or key is None or digest is None:
+            return None
+        lease = _pending_idem_lease(idem)
+        if lease is not None:
+            return lease
+        existing = idem.get("existing") if isinstance(idem, dict) else None
+        if not isinstance(existing, dict):
+            existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
+        if not isinstance(existing, dict):
+            return None
+        claimed = await self._claim_pending_for_recovery(
+            existing, doc_id, principal, key, operation, digest
+        )
+        if claimed is None:
+            return None
+        owner = claimed.get("leaseOwner")
+        if isinstance(owner, str) and isinstance(idem, dict):
+            idem["leaseOwner"] = owner
+            return owner
+        return None
+
+    async def _idempotency_lease_valid(
+        self,
+        principal: AuthenticatedPrincipal,
+        doc_id: str | None,
+        lease_owner: str | None,
+    ) -> bool:
+        if doc_id is None or lease_owner is None:
+            return True
+        current = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
+        if not isinstance(current, dict):
+            return False
+        return current.get("status") == "pending" and current.get("leaseOwner") == lease_owner
+
+    async def _finalize_pending_idempotency(
+        self,
+        principal: AuthenticatedPrincipal,
+        doc_id: str | None,
+        digest: str | None,
+        idem: dict[str, Any] | None,
+        *,
+        operation: str,
+        resource_type: str,
+        resource_id: str,
+        status_code: int,
+        resource_version: str | None = None,
+        result_data: dict[str, Any] | None = None,
+        parent_resource_id: str | None = None,
+    ) -> BffResult | None:
+        if not isinstance(idem, dict) or _pending_idem_digest(idem) is None:
+            return None
+        lease_owner = _pending_idem_lease(idem)
+        if lease_owner is None or doc_id is None or digest is None:
+            return _json_error(409, "Idempotent request ownership unavailable")
+        try:
+            completed = await self._complete_idempotency(
+                principal,
+                doc_id,
+                digest,
+                lease_owner=lease_owner,
+                operation=operation,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                status_code=status_code,
+                resource_version=resource_version,
+                result_data=result_data,
+                parent_resource_id=parent_resource_id,
+            )
+        except Exception:
+            return _json_error(500, "Idempotency persistence failed")
+        if not completed:
+            return _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED)
+        return None
 
     @staticmethod
     def _replay_entry_error(
@@ -816,6 +1026,7 @@ class ContributorApiService:
         doc_id: str | None,
         digest: str | None,
         *,
+        lease_owner: str,
         operation: str,
         resource_type: str,
         resource_id: str,
@@ -823,34 +1034,109 @@ class ContributorApiService:
         resource_version: str | None = None,
         result_data: dict[str, Any] | None = None,
         parent_resource_id: str | None = None,
-    ) -> None:
-        if doc_id is None or digest is None:
-            return
-        existing = await self._store.find_async("idempotencyKeys", doc_id, principal.user_id)
-        document: dict[str, Any] = {
-            "id": doc_id,
-            "userId": principal.user_id,
-            "key": read_string(existing, "key") or "",
-            "operation": operation,
-            "resourceType": resource_type,
-            "status": "completed",
-            "resourceId": resource_id,
-            "statusCode": status_code,
-            "requestDigest": digest,
-            "createdAt": read_string(existing, "createdAt") or iso(utc_now()),
-            "completedAt": iso(utc_now()),
-        }
-        if resource_version:
-            document["resourceVersion"] = resource_version
-        if parent_resource_id:
-            document["parentResourceId"] = parent_resource_id
-        if result_data is not None:
-            document["result"] = result_data
-        await self._store.upsert_async("idempotencyKeys", document)
+    ) -> bool:
+        if doc_id is None or digest is None or not lease_owner:
+            return False
 
-    async def _cancel_idempotency(self, doc_id: str | None, user_id: str) -> None:
-        if doc_id is not None:
-            await self._store.delete_async("idempotencyKeys", doc_id, user_id)
+        def complete(document: dict[str, Any]) -> dict[str, Any] | None:
+            if document.get("status") != "pending":
+                return None
+            if document.get("requestDigest") != digest:
+                return None
+            if document.get("leaseOwner") != lease_owner:
+                return None
+            updated = dict(document)
+            updated.update(
+                {
+                    "operation": operation,
+                    "resourceType": resource_type,
+                    "status": "completed",
+                    "resourceId": resource_id,
+                    "statusCode": status_code,
+                    "completedAt": iso(utc_now()),
+                }
+            )
+            updated.pop("leaseExpiresAt", None)
+            if resource_version:
+                updated["resourceVersion"] = resource_version
+            if parent_resource_id:
+                updated["parentResourceId"] = parent_resource_id
+            if result_data is not None:
+                updated["result"] = result_data
+            return updated
+
+        updated = await self._store.mutate_entity_async(
+            "idempotencyKeys", doc_id, principal.user_id, complete
+        )
+        return updated is not None
+
+    async def _cancel_idempotency(
+        self,
+        doc_id: str | None,
+        user_id: str,
+        lease_owner: str | None = None,
+    ) -> bool:
+        if doc_id is None:
+            return True
+        if not lease_owner:
+            return False
+        for attempt in range(1, 6):
+            current = await self._store.find_versioned_async("idempotencyKeys", doc_id, user_id)
+            if current is None:
+                return True
+            document = current.document
+            if document.get("status") != "pending" or document.get("leaseOwner") != lease_owner:
+                return False
+            if not current.version.strip():
+                return False
+            if await self._store.delete_if_version_async(
+                "idempotencyKeys", doc_id, user_id, current.version
+            ):
+                return True
+            if attempt < 5:
+                await asyncio.sleep(0.01 * attempt)
+        return False
+
+    @staticmethod
+    def _discovery_scopes(
+        principal: AuthenticatedPrincipal, grant: dict[str, Any], allowed_scopes: set[str]
+    ) -> set[str]:
+        scopes = grant.get("scopes")
+        if not isinstance(scopes, list):
+            return set()
+        return {
+            scope
+            for scope in scopes
+            if isinstance(scope, str) and scope in allowed_scopes and principal.has_scope(scope)
+        }
+
+    async def _discovery_entry(
+        self,
+        principal: AuthenticatedPrincipal,
+        grant: dict[str, Any],
+        allowed_scopes: set[str],
+        authorization: BffAuthorizationService,
+    ) -> tuple[str, dict[str, Any]] | None:
+        if not grant_client_matches(grant, principal):
+            return None
+        chronicle_id = read_string(grant, "chronicleId")
+        household_id = read_string(grant, "householdId")
+        granted_scopes = self._discovery_scopes(principal, grant, allowed_scopes)
+        if not chronicle_id or not household_id or SCOPE_MEMORY_READ not in granted_scopes:
+            return None
+        chronicle = await self._store.find_async("chronicles", chronicle_id, None)
+        if chronicle is None or is_deleted(chronicle):
+            return None
+        if read_string(chronicle, "householdId") != household_id:
+            return None
+        if await authorization.find_membership_async(principal, household_id) is None:
+            return None
+        return chronicle_id, {
+            "id": chronicle_id,
+            "name": read_string(chronicle, "name") or "",
+            "householdId": household_id,
+            "scopes": set(granted_scopes),
+        }
 
     async def list_chronicles_async(
         self, principal: AuthenticatedPrincipal, request: Any
@@ -862,34 +1148,18 @@ class ContributorApiService:
         rate_error = await self._rate_or_error(principal)
         if rate_error is not None:
             return _with_headers(rate_error, {"X-Request-Id": request_id})
-        grants = await self._grants.list_async(principal)
+        client_id = (principal.client_id or "").strip()
+        grants = await self._grants.list_async(principal) if client_id else []
+        allowed_scopes = set(self._grants.allowed_scopes)
         by_chronicle: dict[str, dict[str, Any]] = {}
+        authorization = self._authorization.request_scope()
         for grant in grants:
-            chronicle_id = read_string(grant, "chronicleId")
-            household_id = read_string(grant, "householdId")
-            scopes = grant.get("scopes")
-            if not chronicle_id or not household_id or not isinstance(scopes, list):
+            discovery = await self._discovery_entry(principal, grant, allowed_scopes, authorization)
+            if discovery is None:
                 continue
-            if SCOPE_MEMORY_READ not in scopes:
-                continue
-            chronicle = await self._store.find_async("chronicles", chronicle_id, None)
-            if chronicle is None or is_deleted(chronicle):
-                continue
-            membership = await self._authorization.request_scope().find_membership_async(
-                principal, household_id
-            )
-            if membership is None:
-                continue
-            entry = by_chronicle.setdefault(
-                chronicle_id,
-                {
-                    "id": chronicle_id,
-                    "name": read_string(chronicle, "name") or "",
-                    "householdId": household_id,
-                    "scopes": set(),
-                },
-            )
-            entry["scopes"].update(str(scope) for scope in scopes if isinstance(scope, str))
+            chronicle_id, entry = discovery
+            target = by_chronicle.setdefault(chronicle_id, entry)
+            target["scopes"].update(entry["scopes"])
         chronicles = [
             {**entry, "scopes": sorted(entry["scopes"])} for entry in by_chronicles(by_chronicle)
         ]
@@ -1096,6 +1366,340 @@ class ContributorApiService:
             grant_id=_grant_id(grant),
         )
 
+    @staticmethod
+    def _memory_id_for_key(principal: AuthenticatedPrincipal, key: str) -> str:
+        return str(
+            Uuid5.create(
+                f"memory-idem|{principal.identity_provider.lower()}|{principal.user_id}|"
+                f"{_principal_client_scope(principal)}|{key}"
+            )
+        )
+
+    async def _authorized_committed_memory(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        memory_id: str,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+        *,
+        operation: str,
+        resource_type: str,
+    ) -> tuple[BffVersionedDocument, str] | BffResult | None:
+        digest = _pending_idem_digest(idem)
+        if doc_id is None or digest is None:
+            return None
+        current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
+        if current is None or is_deleted(current.document):
+            return None
+        if not has_idempotency_evidence(current.document, doc_id, digest):
+            return None
+        denied = await self._authorize_memory_document(
+            principal,
+            "memories",
+            "PATCH",
+            context["householdId"],
+            current.document,
+            chronicle_id,
+        )
+        if denied is not None:
+            return await self._finish_input_error(
+                principal,
+                denied,
+                request_id,
+                operation=operation,
+                resource_type=resource_type,
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        return current, digest
+
+    async def _recover_committed_create(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        key: str | None,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+    ) -> BffResult | None:
+        if doc_id is None or key is None:
+            return None
+        memory_id = self._memory_id_for_key(principal, key)
+        state = await self._authorized_committed_memory(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+        )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
+        if (
+            await self._prepare_recovery_lease(
+                principal, doc_id, idem, _OP_MEMORIES_CREATE, key, digest
+            )
+            is None
+        ):
+            return None
+        error = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            status_code=201,
+            resource_version=current.version,
+        )
+        if error is not None:
+            return await self._finish_input_error(
+                principal,
+                error,
+                request_id,
+                operation=_OP_MEMORIES_CREATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        response = _with_headers(
+            _json_result(201, _memory_dto(current.document)), _etag_headers(current.version)
+        )
+        return await self._finish(
+            principal,
+            response,
+            request_id,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def _recover_committed_update(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        memory_id: str,
+        key: str | None,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+    ) -> BffResult | None:
+        state = await self._authorized_committed_memory(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
+        )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
+        if (
+            await self._prepare_recovery_lease(
+                principal, doc_id, idem, _OP_MEMORIES_UPDATE, key, digest
+            )
+            is None
+        ):
+            return None
+        error = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            status_code=200,
+            resource_version=current.version,
+        )
+        if error is not None:
+            return await self._finish_input_error(
+                principal,
+                error,
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        response = _with_headers(
+            _json_result(200, _memory_dto(current.document)), _etag_headers(current.version)
+        )
+        return await self._finish(
+            principal,
+            response,
+            request_id,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def _recover_committed_media(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        memory_id: str,
+        content_hash: str,
+        key: str | None,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+    ) -> BffResult | None:
+        state = await self._authorized_committed_memory(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            doc_id,
+            idem,
+            request_id,
+            operation=_OP_MEDIA_ATTACH,
+            resource_type="media",
+        )
+        if state is None or isinstance(state, BffResult):
+            return state
+        current, digest = state
+        payload = _media_result_from_memory(current.document, content_hash)
+        if payload is None:
+            return None
+        if (
+            await self._prepare_recovery_lease(
+                principal, doc_id, idem, _OP_MEDIA_ATTACH, key, digest
+            )
+            is None
+        ):
+            return None
+        error = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_MEDIA_ATTACH,
+            resource_type="media",
+            resource_id=memory_id,
+            status_code=200,
+            result_data=payload,
+        )
+        if error is not None:
+            return await self._finish_input_error(
+                principal,
+                error,
+                request_id,
+                operation=_OP_MEDIA_ATTACH,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        return await self._finish(
+            principal,
+            _json_result(200, payload),
+            request_id,
+            operation=_OP_MEDIA_ATTACH,
+            resource_type="media",
+            resource_id=memory_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
+    async def _recover_committed_transcript(
+        self,
+        principal: AuthenticatedPrincipal,
+        context: dict[str, Any],
+        chronicle_id: str,
+        memory_id: str,
+        normalized: dict[str, Any],
+        key: str | None,
+        doc_id: str | None,
+        idem: dict[str, Any] | None,
+        request_id: str,
+    ) -> BffResult | None:
+        digest = _pending_idem_digest(idem)
+        if doc_id is None or key is None or digest is None:
+            return None
+        transcript_id = _transcript_id(principal, chronicle_id, memory_id, normalized, key)
+        versioned = await self._store.find_versioned_async(
+            "transcripts", transcript_id, chronicle_id
+        )
+        if versioned is None or is_deleted(versioned.document):
+            return None
+        if not has_idempotency_evidence(versioned.document, doc_id, digest):
+            return None
+        if (
+            await self._prepare_recovery_lease(
+                principal, doc_id, idem, _OP_TRANSCRIPT_SUBMIT, key, digest
+            )
+            is None
+        ):
+            return None
+        error = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_TRANSCRIPT_SUBMIT,
+            resource_type="transcript",
+            resource_id=transcript_id,
+            status_code=201,
+            resource_version=versioned.version,
+            parent_resource_id=memory_id,
+        )
+        if error is not None:
+            return await self._finish_input_error(
+                principal,
+                error,
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=transcript_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        response = _with_headers(
+            _json_result(201, _transcript_dto(versioned.document)),
+            _etag_headers(versioned.version),
+        )
+        return await self._finish(
+            principal,
+            response,
+            request_id,
+            operation=_OP_TRANSCRIPT_SUBMIT,
+            resource_type="transcript",
+            resource_id=transcript_id,
+            household_id=context["householdId"],
+            chronicle_id=chronicle_id,
+            grant_id=_grant_id(context["grant"]),
+            fail_closed=True,
+        )
+
     async def create_memory_async(
         self,
         principal: AuthenticatedPrincipal,
@@ -1131,6 +1735,11 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
+        recovered = await self._recover_committed_create(
+            principal, context, chronicle_id, key, doc_id, idem, request_id
+        )
+        if recovered is not None:
+            return recovered
         replay = await self._idempotency_replay(
             principal,
             idem,
@@ -1142,13 +1751,27 @@ class ContributorApiService:
         )
         if replay is not None:
             return replay
+        digest = _pending_idem_digest(idem)
+        lease = _pending_idem_lease(idem)
+        if not await self._idempotency_lease_valid(principal, doc_id, lease):
+            return await self._finish_input_error(
+                principal,
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
+                request_id,
+                operation=_OP_MEMORIES_CREATE,
+                resource_type="memory",
+                resource_id=None,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
+        evidence = {doc_id: digest} if doc_id is not None and digest is not None else None
         write_request = await self._build_memory_write_request(
-            principal, context, chronicle_id, normalized, key
+            principal, context, chronicle_id, normalized, key, evidence
         )
         try:
             saved = await self._memory_writer.process_async(write_request)
         except Exception:
-            await self._cancel_idempotency(doc_id, principal.user_id)
+            await self._cancel_idempotency(doc_id, principal.user_id, lease)
             return await self._finish_input_error(
                 principal,
                 _json_error(500, "Memory persistence failed"),
@@ -1162,18 +1785,29 @@ class ContributorApiService:
         versioned = await self._store.find_versioned_async("memories", saved.id, chronicle_id)
         document = versioned.document if versioned is not None else saved.to_dict()
         version = versioned.version if versioned is not None else ""
-        result = _with_headers(_json_result(201, _memory_dto(document)), _etag_headers(version))
-        if isinstance(idem, dict):
-            await self._complete_idempotency(
+        error_result = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_MEMORIES_CREATE,
+            resource_type="memory",
+            resource_id=saved.id,
+            status_code=201,
+            resource_version=version,
+        )
+        if error_result is not None:
+            return await self._finish_input_error(
                 principal,
-                doc_id,
-                idem.get("digest"),
+                error_result,
+                request_id,
                 operation=_OP_MEMORIES_CREATE,
                 resource_type="memory",
                 resource_id=saved.id,
-                status_code=201,
-                resource_version=version,
+                context=context,
+                chronicle_id=chronicle_id,
             )
+        result = _with_headers(_json_result(201, _memory_dto(document)), _etag_headers(version))
         return await self._finish(
             principal,
             result,
@@ -1194,20 +1828,13 @@ class ContributorApiService:
         chronicle_id: str,
         normalized: dict[str, Any],
         key: str | None,
+        idempotency_evidence: dict[str, str] | None,
     ) -> MemoryWriteRequest:
         contributor_id = context["membership"].contributor_id
         contributor = await self._store.find_async(
             "contributors", contributor_id, context["householdId"]
         )
-        memory_id = (
-            str(
-                Uuid5.create(
-                    f"memory-idem|{principal.identity_provider.lower()}|{principal.user_id}|{key}"
-                )
-            )
-            if key
-            else None
-        )
+        memory_id = self._memory_id_for_key(principal, key) if key else None
         return MemoryWriteRequest(
             chronicle_id=chronicle_id,
             contributor_id=contributor_id,
@@ -1223,6 +1850,7 @@ class ContributorApiService:
             is_private=bool(normalized.get("isPrivate", False)),
             tags=tuple(normalized.get("tags", ())),
             source="contributor-api",
+            idempotency_evidence=idempotency_evidence,
         )
 
     async def list_memories_async(
@@ -1433,6 +2061,11 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
+        recovered = await self._recover_committed_update(
+            principal, context, chronicle_id, memory_id, key, doc_id, idem, request_id
+        )
+        if recovered is not None:
+            return recovered
         replay = await self._idempotency_replay(
             principal,
             idem,
@@ -1444,11 +2077,13 @@ class ContributorApiService:
         )
         if replay is not None:
             return replay
+        digest = _pending_idem_digest(idem)
+        lease = _pending_idem_lease(idem)
         current, target_error = await self._update_target(
             principal, chronicle_id, memory_id, context["householdId"], request
         )
         if target_error is not None or current is None:
-            await self._cancel_idempotency(doc_id, principal.user_id)
+            await self._cancel_idempotency(doc_id, principal.user_id, lease)
             return await self._finish_input_error(
                 principal,
                 target_error or _json_error(404, _NOT_FOUND),
@@ -1463,11 +2098,24 @@ class ContributorApiService:
         _apply_memory_updates(candidate, normalized)
         candidate.pop("_etag", None)
         candidate["updatedAt"] = iso(utc_now())
+        if doc_id is not None and digest is not None:
+            merge_idempotency_evidence(candidate, {doc_id: digest})
+        if not await self._idempotency_lease_valid(principal, doc_id, lease):
+            return await self._finish_input_error(
+                principal,
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
+                request_id,
+                operation=_OP_MEMORIES_UPDATE,
+                resource_type="memory",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
         replaced = await self._store.replace_if_version_async(
             "memories", candidate, current.version
         )
         if replaced is None:
-            await self._cancel_idempotency(doc_id, principal.user_id)
+            await self._cancel_idempotency(doc_id, principal.user_id, lease)
             return await self._finish_input_error(
                 principal,
                 _json_error(409, "Concurrent update conflict"),
@@ -1478,21 +2126,31 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
-        response = _with_headers(
-            _json_result(200, _memory_dto(replaced.document)), _etag_headers(replaced.version)
+        error_result = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_MEMORIES_UPDATE,
+            resource_type="memory",
+            resource_id=memory_id,
+            status_code=200,
+            resource_version=replaced.version,
         )
-        if isinstance(idem, dict):
-            await self._complete_idempotency(
+        if error_result is not None:
+            return await self._finish_input_error(
                 principal,
-                doc_id,
-                idem.get("digest"),
+                error_result,
+                request_id,
                 operation=_OP_MEMORIES_UPDATE,
                 resource_type="memory",
                 resource_id=memory_id,
-                status_code=200,
-                resource_version=replaced.version,
+                context=context,
+                chronicle_id=chronicle_id,
             )
-        _ = key
+        response = _with_headers(
+            _json_result(200, _memory_dto(replaced.document)), _etag_headers(replaced.version)
+        )
         return await self._finish(
             principal,
             response,
@@ -1533,7 +2191,7 @@ class ContributorApiService:
         parsed = await BffMultipartParser.parse_async(request.header("Content-Type"), request.body)
         assert parsed.form is not None and parsed.form.file is not None
         digest = hashlib.sha256(parsed.form.file.data).hexdigest()
-        _key, doc_id, idem, idem_error = await self._begin_idempotency(
+        key, doc_id, idem, idem_error = await self._begin_idempotency(
             principal,
             request,
             _OP_MEDIA_ATTACH,
@@ -1555,6 +2213,19 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
+        recovered = await self._recover_committed_media(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            digest,
+            key,
+            doc_id,
+            idem,
+            request_id,
+        )
+        if recovered is not None:
+            return recovered
         replay = await self._idempotency_replay(
             principal,
             idem,
@@ -1566,23 +2237,52 @@ class ContributorApiService:
         )
         if replay is not None:
             return replay
+        idem_digest = _pending_idem_digest(idem)
+        lease = _pending_idem_lease(idem)
+        if not await self._idempotency_lease_valid(principal, doc_id, lease):
+            return await self._finish_input_error(
+                principal,
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
+                request_id,
+                operation=_OP_MEDIA_ATTACH,
+                resource_type="media",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
         result = await self._upload.upload_async(
-            principal, request.header("Content-Type"), request.body
+            principal,
+            request.header("Content-Type"),
+            request.body,
+            idempotency_evidence=(
+                {doc_id: idem_digest} if doc_id is not None and idem_digest is not None else None
+            ),
         )
         if result.status_code == 200:
-            if isinstance(idem, dict):
-                await self._complete_idempotency(
+            error_result = await self._finalize_pending_idempotency(
+                principal,
+                doc_id,
+                idem_digest,
+                idem,
+                operation=_OP_MEDIA_ATTACH,
+                resource_type="media",
+                resource_id=memory_id,
+                status_code=200,
+                result_data=json.loads(result.body),
+            )
+            if error_result is not None:
+                return await self._finish_input_error(
                     principal,
-                    doc_id,
-                    idem.get("digest"),
+                    error_result,
+                    request_id,
                     operation=_OP_MEDIA_ATTACH,
                     resource_type="media",
                     resource_id=memory_id,
-                    status_code=200,
-                    result_data=json.loads(result.body),
+                    context=context,
+                    chronicle_id=chronicle_id,
                 )
         else:
-            await self._cancel_idempotency(doc_id, principal.user_id)
+            await self._cancel_idempotency(doc_id, principal.user_id, lease)
         return await self._finish(
             principal,
             result,
@@ -1688,6 +2388,19 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
+        recovered = await self._recover_committed_transcript(
+            principal,
+            context,
+            chronicle_id,
+            memory_id,
+            normalized,
+            key,
+            doc_id,
+            idem,
+            request_id,
+        )
+        if recovered is not None:
+            return recovered
         replay = await self._idempotency_replay(
             principal,
             idem,
@@ -1699,15 +2412,37 @@ class ContributorApiService:
         )
         if replay is not None:
             return replay
+        digest = _pending_idem_digest(idem)
+        lease = _pending_idem_lease(idem)
+        if not await self._idempotency_lease_valid(principal, doc_id, lease):
+            return await self._finish_input_error(
+                principal,
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=memory_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
         transcript_id = _transcript_id(principal, chronicle_id, memory_id, normalized, key)
         transcript = _build_transcript(
-            transcript_id, context, principal, chronicle_id, memory_id, normalized
+            transcript_id,
+            context,
+            principal,
+            chronicle_id,
+            memory_id,
+            normalized,
+            idempotency_evidence=(
+                {doc_id: digest} if doc_id is not None and digest is not None else None
+            ),
         )
         created = await self._store.create_if_absent_async("transcripts", transcript)
         versioned = await self._store.find_versioned_async(
             "transcripts", transcript_id, chronicle_id
         )
         if versioned is None:
+            await self._cancel_idempotency(doc_id, principal.user_id, lease)
             return await self._finish_input_error(
                 principal,
                 _json_error(500, "Transcript persistence failed"),
@@ -1719,22 +2454,33 @@ class ContributorApiService:
                 chronicle_id=chronicle_id,
             )
         status_code = 201 if created else 200
+        error_result = await self._finalize_pending_idempotency(
+            principal,
+            doc_id,
+            digest,
+            idem,
+            operation=_OP_TRANSCRIPT_SUBMIT,
+            resource_type="transcript",
+            resource_id=transcript_id,
+            status_code=status_code,
+            resource_version=versioned.version,
+            parent_resource_id=memory_id,
+        )
+        if error_result is not None:
+            return await self._finish_input_error(
+                principal,
+                error_result,
+                request_id,
+                operation=_OP_TRANSCRIPT_SUBMIT,
+                resource_type="transcript",
+                resource_id=transcript_id,
+                context=context,
+                chronicle_id=chronicle_id,
+            )
         result = _with_headers(
             _json_result(status_code, _transcript_dto(versioned.document)),
             _etag_headers(versioned.version),
         )
-        if isinstance(idem, dict):
-            await self._complete_idempotency(
-                principal,
-                doc_id,
-                idem.get("digest"),
-                operation=_OP_TRANSCRIPT_SUBMIT,
-                resource_type="transcript",
-                resource_id=transcript_id,
-                status_code=status_code,
-                resource_version=versioned.version,
-                parent_resource_id=memory_id,
-            )
         return await self._finish(
             principal,
             result,
@@ -1976,6 +2722,43 @@ def _transcript_id(
     return str(Uuid5.create(f"transcript|{chronicle_id}|{memory_id}|{digest}|{media_hash}"))
 
 
+def _media_payload_from_document(media: Mapping[str, Any], stored_hash: str) -> dict[str, Any]:
+    derived = media.get("derived")
+    derived_map = (
+        {str(key): str(value) for key, value in derived.items()}
+        if isinstance(derived, Mapping)
+        else {}
+    )
+    payload: dict[str, Any] = {
+        "filename": read_string(media, "originalFilename") or "",
+        "size": media.get("size") if isinstance(media.get("size"), int) else 0,
+        "content_type": read_string(media, "contentType") or "",
+        "kind": read_string(media, "kind") or "",
+        "content_hash": stored_hash,
+        "container": read_string(media, "container") or "",
+        "blob_name": read_string(media, "blobName") or "",
+        "status": "stored",
+        "derived_variants": sorted(derived_map),
+    }
+    if derived_map:
+        payload["derived"] = derived_map
+    return payload
+
+
+def _media_result_from_memory(
+    memory: Mapping[str, Any], content_hash: str
+) -> dict[str, Any] | None:
+    expected = content_hash.lower()
+    for field in ("photoMedia", "audioMedia"):
+        media = memory.get(field)
+        if not isinstance(media, Mapping):
+            continue
+        stored_hash = read_string(media, "contentHash")
+        if stored_hash is not None and stored_hash.lower() == expected:
+            return _media_payload_from_document(media, stored_hash)
+    return None
+
+
 def _build_transcript(
     transcript_id: str,
     context: dict[str, Any],
@@ -1983,9 +2766,11 @@ def _build_transcript(
     chronicle_id: str,
     memory_id: str,
     normalized: dict[str, Any],
+    *,
+    idempotency_evidence: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     now = iso(utc_now())
-    return {
+    transcript = {
         "id": transcript_id,
         "householdId": context["householdId"],
         "chronicleId": chronicle_id,
@@ -2005,6 +2790,9 @@ def _build_transcript(
         "createdAt": now,
         "updatedAt": now,
     }
+    if idempotency_evidence:
+        merge_idempotency_evidence(transcript, idempotency_evidence)
+    return transcript
 
 
 def _validate_text_field(

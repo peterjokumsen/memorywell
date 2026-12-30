@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ..persistence.documents import IDocumentStore
@@ -29,6 +30,7 @@ class MemoryWriteRequest:
     is_private: bool = False
     tags: tuple[str, ...] = ()
     source: str = "manual"
+    idempotency_evidence: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,9 @@ class MemoryWriteService:
             source=request.source,
             created_at=now,
             updated_at=now,
+            idempotency_evidence=(
+                dict(request.idempotency_evidence) if request.idempotency_evidence else None
+            ),
         )
 
     async def _apply_alias_if_requested(

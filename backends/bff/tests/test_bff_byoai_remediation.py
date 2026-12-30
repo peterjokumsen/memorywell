@@ -591,10 +591,13 @@ async def test_media_requires_both_scopes_grants_and_target_authorization_withou
         )
     )
     assert downgraded.status_code == 403
-    assert downgrade_blobs._blobs == {}
     stored = await downgrade_store.find_async("memories", "m1", "c1")
     assert stored is not None
     assert stored.get("photoMedia") is None
+    media_read = await downgrade_app.handlers.contributor_memory_media(
+        BffHttpRequest("GET", f"{media_path}?kind=photo", bearer(token()))
+    )
+    assert media_read.status_code == 404
 
 
 async def test_manual_upload_denied_without_writing_blob() -> None:

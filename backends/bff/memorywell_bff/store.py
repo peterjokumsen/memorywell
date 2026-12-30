@@ -25,13 +25,15 @@ from memorywell_core.security import MemoryWellRole
 from memorywell_core.time_util import iso, utc_now
 
 from .models import (
+    CALENDAR_DATE_PATTERN,
+    CALENDAR_TIMESTAMP_PATTERN,
     BffEntities,
     BffVersionedDocument,
     MemoryCollectionQuery,
     is_deleted,
+    memory_effective_date,
     memory_timestamp,
     memory_visible_to_role,
-    parse_memory_filter_time,
     read_string,
 )
 
@@ -839,9 +841,9 @@ def _in_memory_tags(document: Mapping[str, Any]) -> set[str]:
 def _in_memory_date_matches(document: Mapping[str, Any], date_from: Any, date_to: Any) -> bool:
     if date_from is None and date_to is None:
         return True
-    document_time = parse_memory_filter_time(read_string(document, "date") or "")
+    document_time = memory_effective_date(document)
     if document_time is None:
-        document_time = memory_timestamp(document)
+        return False
     return not (
         (date_from is not None and document_time < date_from)
         or (date_to is not None and document_time > date_to)
@@ -871,20 +873,36 @@ def _memory_search_conditions(
     if query.tag_filter:
         conditions.append("EXISTS(SELECT VALUE t FROM t IN c.tags WHERE LOWER(t) = @tagFilter)")
         parameters.append({"name": "@tagFilter", "value": query.tag_filter.casefold()})
-    if query.date_from is not None:
-        conditions.append(
-            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date >= @dateFrom) OR "
-            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt >= @dateFromIso))"
+    has_date_bounds = query.date_from is not None or query.date_to is not None
+    if has_date_bounds:
+        valid_date = (
+            "(IS_DEFINED(c.date) AND IS_STRING(c.date) "
+            "AND REGEXMATCH(c.date, @calendarDatePattern))"
         )
-        parameters.append({"name": "@dateFrom", "value": query.date_from.strftime("%Y-%m-%d")})
-        parameters.append({"name": "@dateFromIso", "value": iso(query.date_from)})
-    if query.date_to is not None:
-        conditions.append(
-            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date <= @dateTo) OR "
-            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt <= @dateToIso))"
+        valid_created = (
+            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) "
+            "AND REGEXMATCH(c.createdAt, @calendarTimestampPattern))"
         )
-        parameters.append({"name": "@dateTo", "value": query.date_to.strftime("%Y-%m-%d")})
-        parameters.append({"name": "@dateToIso", "value": iso(query.date_to)})
+        parameters.append({"name": "@calendarDatePattern", "value": CALENDAR_DATE_PATTERN})
+        parameters.append(
+            {"name": "@calendarTimestampPattern", "value": CALENDAR_TIMESTAMP_PATTERN}
+        )
+        date_clause: list[str] = []
+        created_clause: list[str] = []
+        if query.date_from is not None:
+            date_clause.append("c.date >= @dateFrom")
+            created_clause.append("c.createdAt >= @dateFromIso")
+            parameters.append({"name": "@dateFrom", "value": query.date_from.strftime("%Y-%m-%d")})
+            parameters.append({"name": "@dateFromIso", "value": iso(query.date_from)})
+        if query.date_to is not None:
+            date_clause.append("c.date <= @dateTo")
+            created_clause.append("c.createdAt <= @dateToIso")
+            parameters.append({"name": "@dateTo", "value": query.date_to.strftime("%Y-%m-%d")})
+            parameters.append({"name": "@dateToIso", "value": iso(query.date_to)})
+        conditions.append(
+            f"(({valid_date} AND {' AND '.join(date_clause)}) OR "
+            f"((NOT {valid_date}) AND {valid_created} AND {' AND '.join(created_clause)}))"
+        )
 
 
 def _memory_query_parts(

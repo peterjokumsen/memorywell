@@ -11,8 +11,11 @@ from memorywell_bff.authorization import BffAuthorizationService
 from memorywell_bff.crud import BffCrudService
 from memorywell_bff.instance_owner import BffInstanceOwnerService
 from memorywell_bff.models import (
+    CALENDAR_DATE_PATTERN,
+    CALENDAR_TIMESTAMP_PATTERN,
     MemoryCollectionQuery,
     MemoryQueryVisibility,
+    parse_calendar_date,
 )
 from memorywell_bff.session import BffSessionService
 from memorywell_bff.store import CosmosEntityStore, InMemoryBffCosmosStore
@@ -624,3 +627,54 @@ async def test_request_scoped_authorization_cache_is_not_shared_across_requests(
     )
     result = await session.get_async(observer)
     assert json.loads(result.body)["memberships"][0]["role"] == "Owner"
+
+
+async def test_cosmos_historical_date_filter_precedence_and_count_share_conditions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, client = _cosmos_store(monkeypatch)
+    container = client.containers.setdefault("memories", FakeContainer())
+    container.query_handler = lambda query, _params: [2] if "COUNT(1)" in query else []
+    query = MemoryCollectionQuery(
+        household_id="h1",
+        chronicle_id="c1",
+        chronicle_ids=("c1",),
+        contributor_filter=None,
+        visibility=MemoryQueryVisibility(role=MemoryWellRole.OWNER),
+        include_deleted=False,
+        since=None,
+        offset=0,
+        limit=None,
+        date_from=datetime(2026, 1, 1, tzinfo=UTC),
+        date_to=datetime(2026, 1, 31, tzinfo=UTC),
+    )
+    await store.query_memories_async(query)
+    list_call = container.calls[-1]["query"]
+    assert "REGEXMATCH(c.date, @calendarDatePattern)" in list_call
+    assert "REGEXMATCH(c.createdAt, @calendarTimestampPattern)" in list_call
+    assert "NOT (IS_DEFINED(c.date)" in list_call
+    assert "IS_DEFINED(c.createdAt)" in list_call
+    params = {item["name"]: item["value"] for item in container.calls[-1]["parameters"]}
+    assert params["@dateFrom"] == "2026-01-01"
+    assert params["@dateTo"] == "2026-01-31"
+    assert params["@dateFromIso"].startswith("2026-01-01T00:00:00")
+    assert params["@dateToIso"].startswith("2026-01-31T00:00:00")
+    assert params["@calendarDatePattern"] == CALENDAR_DATE_PATTERN
+    assert params["@calendarTimestampPattern"] == CALENDAR_TIMESTAMP_PATTERN
+    for value, valid in (
+        ("2024-02-29", True),
+        ("2025-02-29", False),
+        ("1900-02-29", False),
+        ("2000-02-29", True),
+        ("2026-04-31", False),
+        ("2026-1-5", False),
+        ("2026-01-31", True),
+    ):
+        assert (parse_calendar_date(value) is not None) is valid, value
+    assert await store.count_memories_async(query) == 2
+    count_call = container.calls[-1]["query"]
+    assert "REGEXMATCH(c.date, @calendarDatePattern)" in count_call
+    assert "c.date >= @dateFrom" in count_call
+    assert "NOT (IS_DEFINED(c.date)" in count_call
+    assert "c.createdAt >= @dateFromIso" in count_call
+    assert "c.createdAt <= @dateToIso" in count_call

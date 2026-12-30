@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -170,6 +171,47 @@ class MemoryCollectionQuery:
     date_to: datetime | None = None
 
 
+_YEAR_NONZERO = r"(?:[0-9]{3}[1-9]|[0-9]{2}[1-9][0-9]|[0-9][1-9][0-9]{2}|[1-9][0-9]{3})"
+_LEAP_SUFFIX = r"(?:0[48]|[2468][048]|[13579][26])"
+_LEAP_YEAR = rf"(?:[0-9]{{2}}{_LEAP_SUFFIX}|{_LEAP_SUFFIX}00)"
+_CALENDAR_DATE_BODY = (
+    rf"(?:{_LEAP_YEAR}-02-29|"
+    rf"{_YEAR_NONZERO}-(?:"
+    rf"(?:0[13578]|1[02])-(?:0[1-9]|[12][0-9]|3[01])|"
+    rf"(?:0[469]|11)-(?:0[1-9]|[12][0-9]|30)|"
+    rf"02-(?:0[1-9]|1[0-9]|2[0-8]))"
+    r")"
+)
+CALENDAR_DATE_PATTERN = rf"^{_CALENDAR_DATE_BODY}$"
+CALENDAR_TIMESTAMP_PATTERN = (
+    rf"^{_CALENDAR_DATE_BODY}(?:[T ][01][0-9]:[0-5][0-9]:[0-5][0-9]"
+    rf"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?$"
+)
+_CALENDAR_DATE_RE = re.compile(CALENDAR_DATE_PATTERN)
+_CALENDAR_TIMESTAMP_RE = re.compile(CALENDAR_TIMESTAMP_PATTERN)
+
+
+def parse_calendar_date(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    trimmed = value.strip()
+    if not _CALENDAR_DATE_RE.match(trimmed):
+        return None
+    try:
+        return datetime.strptime(trimmed, "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def parse_calendar_timestamp(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    trimmed = value.strip()
+    if not _CALENDAR_TIMESTAMP_RE.match(trimmed):
+        return None
+    return parse_memory_filter_time(trimmed)
+
+
 def parse_memory_filter_time(value: str) -> datetime | None:
     trimmed = value.strip()
     try:
@@ -184,6 +226,49 @@ def parse_memory_filter_time(value: str) -> datetime | None:
         return None
 
 
+IDEMPOTENCY_EVIDENCE_FIELD = "idempotencyEvidence"
+
+
+def idempotency_evidence_map(document: Mapping[str, Any] | None) -> dict[str, str]:
+    if not isinstance(document, Mapping):
+        return {}
+    raw = document.get(IDEMPOTENCY_EVIDENCE_FIELD)
+    if not isinstance(raw, Mapping):
+        return {}
+    return {
+        str(request_id): str(digest)
+        for request_id, digest in raw.items()
+        if isinstance(request_id, str)
+        and request_id.strip()
+        and isinstance(digest, str)
+        and digest.strip()
+    }
+
+
+def merge_idempotency_evidence(
+    document: dict[str, Any], evidence: Mapping[str, str] | None
+) -> dict[str, Any]:
+    if not evidence:
+        return document
+    merged = idempotency_evidence_map(document)
+    for request_id, digest in evidence.items():
+        if request_id.strip() and digest.strip():
+            merged[request_id] = digest
+    document[IDEMPOTENCY_EVIDENCE_FIELD] = merged
+    return document
+
+
+def has_idempotency_evidence(
+    document: Mapping[str, Any] | None, request_id: str | None, digest: str | None
+) -> bool:
+    if not request_id or not digest or not isinstance(document, Mapping):
+        return False
+    if idempotency_evidence_map(document).get(request_id) == digest:
+        return True
+    legacy = read_string(document, "idempotencyDigest")
+    return legacy == f"{request_id}:{digest}"
+
+
 def memory_timestamp(document: Mapping[str, Any]) -> datetime:
     for key in ("createdAt", "date"):
         raw = read_string(document, key)
@@ -192,6 +277,13 @@ def memory_timestamp(document: Mapping[str, Any]) -> datetime:
             if parsed is not None:
                 return parsed
     return datetime.min.replace(tzinfo=UTC)
+
+
+def memory_effective_date(document: Mapping[str, Any]) -> datetime | None:
+    parsed_date = parse_calendar_date(read_string(document, "date"))
+    if parsed_date is not None:
+        return parsed_date
+    return parse_calendar_timestamp(read_string(document, "createdAt"))
 
 
 def memory_is_private(document: Mapping[str, Any]) -> bool:
