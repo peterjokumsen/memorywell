@@ -50,6 +50,7 @@ type Outputs struct {
 	BFF        map[string]any `json:"bff,omitempty"`
 	Shared     map[string]any `json:"shared,omitempty"`
 	Storage    map[string]any `json:"storage,omitempty"`
+	Identity   map[string]any `json:"identity,omitempty"`
 }
 
 // SetProvenance stamps the outputs with the producing configuration.
@@ -135,6 +136,8 @@ func (o *Outputs) Unit(name string) map[string]any {
 		return o.Shared
 	case "storage":
 		return o.Storage
+	case "identity":
+		return o.Identity
 	default:
 		return nil
 	}
@@ -155,6 +158,8 @@ func (o *Outputs) SetUnit(name string, values map[string]any) {
 		o.Shared = values
 	case "storage":
 		o.Storage = values
+	case "identity":
+		o.Identity = values
 	}
 }
 
@@ -193,6 +198,7 @@ func (o *Outputs) unitDocument() map[string]any {
 		{"bff", o.BFF},
 		{"shared", o.Shared},
 		{"storage", o.Storage},
+		{"identity", o.Identity},
 	}
 	for _, unit := range units {
 		if unit.values != nil {

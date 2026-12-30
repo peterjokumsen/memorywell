@@ -422,6 +422,91 @@ func TestValidateEnvArgsRejectsRetiredPhases(t *testing.T) {
 	}
 }
 
+func TestProvisionEnvReconcilesIdentityOnlyWhenExplicitlyRequested(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	calls := 0
+	opts.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, webOrigin string) int {
+		calls++
+		if !strings.Contains(webOrigin, "azurestaticapps.net") {
+			t.Errorf("webOrigin = %q", webOrigin)
+		}
+		return 0
+	}
+	opts.Publisher = &stubPublisher{}
+	opts.Validator = &stubValidator{}
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if calls != 0 {
+		t.Fatalf("identity reconciler called %d times without opt-in", calls)
+	}
+	opts2, buf2, _ := newProvisionOptions(t)
+	opts2.ReconcileIdentity = true
+	opts2.Publisher = &stubPublisher{}
+	opts2.Validator = &stubValidator{}
+	opts2.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, _ string) int {
+		calls++
+		return 0
+	}
+	if code := ProvisionEnv(context.Background(), opts2); code != 0 {
+		t.Fatalf("reconcile code = %d\n%s", code, buf2.String())
+	}
+	if calls != 1 {
+		t.Fatalf("identity reconciler calls = %d, want 1", calls)
+	}
+}
+
+func TestProvisionFunctionsUsesIdentityOutputsAsFallback(t *testing.T) {
+	opts, buf, rec := newProvisionOptions(t)
+	opts.BicepOnly = true
+	opts.Lookup = func(string) string { return "" }
+	saveTestOutputs(t, opts,
+		map[string]any{
+			"identityId": "id", "identityClientId": "client",
+			"storageAccountName": "st", "bffDeploymentContainerName": "bff-deploy",
+			"appInsightsConnectionString": "conn", "bffFunctionsSubnetId": "",
+		},
+		map[string]any{"cosmosAccountEndpoint": "https://cosmos/", "cosmosDatabaseName": "mw"},
+	)
+	outputs, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs.Identity = map[string]any{
+		"tenantId":                "tenant-id",
+		"apiClientId":             "api-id",
+		"issuer":                  "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+		"jwksUri":                 "https://tenant-id.ciamlogin.com/tenant-id/discovery/v2.0/keys",
+		"discoveryUrl":            "https://tenant-id.ciamlogin.com/tenant-id/v2.0/.well-known/openid-configuration",
+		"mcpResourceUrl":          "https://bff.example/api/mcp",
+		"mcpAuthorizationServers": "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+	}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if code := ProvisionFunctions(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if len(rec.deployments) != 1 {
+		t.Fatalf("deployments = %d", len(rec.deployments))
+	}
+	args := rec.deployments[0].Args
+	checks := map[string]string{
+		"entraIssuer":             "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+		"entraApiClientId":        "api-id",
+		"entraTenantId":           "tenant-id",
+		"entraJwksUri":            "https://tenant-id.ciamlogin.com/tenant-id/discovery/v2.0/keys",
+		"entraDiscoveryUrl":       "https://tenant-id.ciamlogin.com/tenant-id/v2.0/.well-known/openid-configuration",
+		"mcpResourceUrl":          "https://bff.example/api/mcp",
+		"mcpAuthorizationServers": "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+	}
+	for key, want := range checks {
+		if got := paramFromArgs(args, key); got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
+
 func TestProvisionFunctionsAllowsExplicitStandardSwaFallbackAndRejectsInvalidSku(t *testing.T) {
 	opts, buf, rec := newProvisionOptions(t)
 	opts.Config.Environment = "staging"

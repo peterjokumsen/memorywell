@@ -8,23 +8,65 @@ shared by provisioning and publishing.
 
 ## Commands
 
-| Command                                                              | Purpose                                                                                                                |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `memwell provision [all\|shared\|env]`                               | Deploy shared and/or environment infrastructure. `all` provisions shared resources and then the environment hierarchy. |
-| `memwell publish [all\|bff\|web]`                                    | Publish the single BFF API and web artifacts (`functions` is retired).                                                 |
-| `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                         |
-| `memwell check <target>`                                             | Inspect deployed state and logging.                                                                                    |
-| `memwell teardown`                                                   | Inventory or tear down environments with existing confirmation safeguards.                                             |
-| `memwell owner bootstrap\|status\|repair`                            | Manage the explicit initial-owner bootstrap record and guarded recovery.                                               |
-| `memwell cost`, `seed`, `verify-seed`, `generate-env`, `clear-cache` | Operational helpers with their existing flags and cache semantics.                                                     |
+| Command                                                              | Purpose                                                                                                                            |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `memwell provision [all\|shared\|env]`                               | Deploy shared and/or environment infrastructure. `all` provisions shared resources and then the environment hierarchy.             |
+| `memwell identity bootstrap\|reconcile\|status`                      | Idempotently configure Entra External ID via Microsoft Graph, reconcile SWA redirect/logout URLs, or inspect local identity state. |
+| `memwell publish [all\|bff\|web]`                                    | Publish the single BFF API and web artifacts (`functions` is retired).                                                             |
+| `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                                     |
+| `memwell check <target>`                                             | Inspect deployed state and logging.                                                                                                |
+| `memwell teardown`                                                   | Inventory or tear down environments with existing confirmation safeguards.                                                         |
+| `memwell owner bootstrap\|status\|repair`                            | Manage the explicit initial-owner bootstrap record and guarded recovery.                                                           |
+| `memwell cost`, `seed`, `verify-seed`, `generate-env`, `clear-cache` | Operational helpers with their existing flags and cache semantics.                                                                 |
 
 Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 `--verbose`, and `--help`. Provision adds `--action create|what-if`,
 `--deployment-mode`, `--only`, `--bicep-only`, `--ignore-cache` (aliases
 `--no-cache`, `--skip-cache`, `--force`), `--skip-verify`,
 `--skip-preflight`, `--initial-owner-provider`, `--initial-owner-user-id`,
-and `--clear-cache`. Publish adds `--outputs`, `--ignore-cache`, and
-`--clear-cache`.
+`--reconcile-identity` (explicit opt-in to reconcile Entra SPA redirect/logout
+URLs after SWA provisioning), and `--clear-cache`. Publish adds `--outputs`,
+`--ignore-cache`, and `--clear-cache`. Identity adds `--dry-run`, `--authorize`
+(alias `--yes`/`-y`/`--non-interactive`), `--admin-consent`, `--web-origin`,
+`--outputs`, and `--json` for status.
+
+## Entra External ID provisioning
+
+`memwell identity` extends provisioning with idempotent Microsoft Graph
+configuration using secretless Azure CLI tenant tokens (no stored client
+secrets) and mocked-response tests in CI:
+
+- `identity bootstrap` (privileged, requires `--authorize --admin-consent`
+  unless `--dry-run`) validates the Graph token tenant/audience and saved
+  environment/subscription boundaries, discovers OIDC metadata, reuses or
+  creates the API registration with delegated scopes and v2 access tokens,
+  ensures service principals, creates/reuses the public SPA registration
+  (authorization code + PKCE, implicit grant disabled, `access_as_user`
+  delegated permission), reconciles the `AllPrincipals` administrator consent
+  grant, verifies the `EmailOTP` provider and creates/reuses the email-only
+  user flow, then saves non-secret `identity.*` configuration into the
+  provenance-checked environment outputs. Supplied/recorded client IDs are
+  preserved; missing configured app IDs and duplicate names fail closed instead
+  of creating replacements.
+- `identity reconcile` (requires `--authorize` unless `--dry-run`) reads the
+  current SWA origin from `--web-origin`, `MEMORYWELL_WEB_ORIGIN`, or
+  provisioning outputs, updates only SPA redirect/logout URLs, removes obsolete
+  MemoryWell-managed URLs (`*.azurestaticapps.net` and previously tracked URLs)
+  and preserves owner-managed custom URLs. `provision env --reconcile-identity`
+  invokes this explicitly after SWA provisioning; routine provisioning never
+  mutates Graph without the flag.
+- `identity status [--json]` reads local persisted identity state only (no
+  Graph calls).
+- Dry runs still perform read-only token/discovery/Graph inspection but fail
+  closed on any mutation attempt and never write outputs. Identity outputs are
+  consumed automatically by `provision`/`publish web` when explicit ENTRA
+  environment values are absent.
+
+Required Graph permissions, initial owner setup and lifecycle/teardown rules
+live in [AUTH_IDENTITY.md](AUTH_IDENTITY.md); teardown refuses resource groups
+containing persistent `Microsoft.AzureActiveDirectory/*` identity resources and
+never deletes Entra tenants, app registrations, consent, user identities or
+user flows.
 
 `ENVIRONMENT` selects the deployment profile (`dev`, `staging`, `prod`; legacy
 `test` is compatibility-only and persistent). Dev is networkless and

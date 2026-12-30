@@ -76,6 +76,9 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	opts.runAzAccountSet(ctx)
 	rc := provisionEnvironmentPhases(ctx, opts)
 	if rc == 0 {
+		rc = opts.reconcileIdentityAfterProvision(ctx)
+	}
+	if rc == 0 {
 		rc = validateProvisionedResources(ctx, opts)
 	}
 	if rc == 0 && !ownerRequested(opts) && opts.Action == "create" && !opts.BicepOnly && !opts.Log.DryRun() {
@@ -107,6 +110,30 @@ func provisionEnvironmentPhases(ctx context.Context, opts Options) int {
 			return rc
 		}
 	}
+	return 0
+}
+
+// reconcileIdentityAfterProvision explicitly opts in to reconciling SPA
+// redirect/logout URLs after SWA outputs are available. Routine provisioning
+// remains free of privileged Microsoft Graph mutations unless this owner flag
+// is set.
+func (o *Options) reconcileIdentityAfterProvision(ctx context.Context) int {
+	if !o.ReconcileIdentity || o.Action != "create" || o.BicepOnly || o.Log.DryRun() {
+		return 0
+	}
+	if o.IdentityReconciler == nil {
+		o.Log.Error("identity reconciliation requested but no reconciler is configured")
+		return 1
+	}
+	outputs := o.loadOutputs()
+	webOrigin := strings.TrimSpace(outputs.GetString("functions.webAppUrl"))
+	o.Log.Step("Reconciling Entra External ID SPA redirect/logout URLs...")
+	rc := o.IdentityReconciler(ctx, o.Config, o.Log, webOrigin)
+	if rc != 0 {
+		o.Log.Error("Entra External ID SPA redirect/logout reconciliation failed")
+		return rc
+	}
+	o.Log.Success("Entra External ID SPA redirect/logout URLs reconciled.")
 	return 0
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/coverage"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/deploy"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/generateenv"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/identity"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/owner"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/provision"
@@ -121,6 +122,8 @@ func Run(ctx context.Context, rc *RunContext, args []string) int {
 		return workspaceReleaseCommand(ctx, rc, rest)
 	case "provision":
 		return provisionCommand(ctx, rc, rest)
+	case "identity":
+		return identityCommand(ctx, rc, rest)
 	case "seed":
 		return seedCommand(ctx, rc)
 	case "owner":
@@ -500,6 +503,7 @@ Commands:
   validate        Compile/lint/format Bicep or probe resources/telemetry (bicep|resources|telemetry)
   teardown        Delete the environment resource group (--purge-vault, --shared)
   publish         Publish artifacts (all|bff|web)
+  identity        Configure/reconcile Entra External ID via Microsoft Graph (bootstrap|reconcile|status)
   workspace-release publish  Create tags and GitHub Releases after merge
   workspace-release pr-body  Render the release PR description from a commit range
   seed            Seed Cosmos DB with synthetic sample data
@@ -688,6 +692,7 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
 	initialOwnerProvider := fs.String("initial-owner-provider", "", "identity provider for initial-owner bootstrap (e.g. aad)")
 	initialOwnerUserID := fs.String("initial-owner-user-id", "", "verified SWA userId for initial-owner bootstrap")
+	reconcileIdentity := fs.Bool("reconcile-identity", false, "explicitly reconcile Entra SPA redirect/logout URLs after SWA provisioning")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
 	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
@@ -724,26 +729,93 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Checker: groupChecker{opts: checkOpts},
 	}
 	return provision.Run(ctx, provision.Options{
-		Config:         rc.Config,
-		Log:            rc.Logger,
-		Az:             rc.Az,
-		Sub:            sub,
-		Publisher:      publishAdapter{opts: publishOpts},
-		Validator:      validateAdapter{opts: validateOpts},
-		Stdin:          rc.Stdin,
-		Yes:            rc.Yes,
-		Action:         *action,
-		BicepOnly:      *bicepOnly,
-		DeploymentMode: *deploymentMode,
-		Only:           *only,
-		IgnoreCache:    *ignoreCache,
-		SkipVerify:     *skipVerify,
-		SkipPreflight:  *skipPreflight,
-		ClearCache:     *clearCache,
-		OwnerProvider:  *initialOwnerProvider,
-		OwnerUserID:    *initialOwnerUserID,
-		OwnerRunner:    newOwnerProvisionRunner(rc),
+		Config:             rc.Config,
+		Log:                rc.Logger,
+		Az:                 rc.Az,
+		Sub:                sub,
+		Publisher:          publishAdapter{opts: publishOpts},
+		Validator:          validateAdapter{opts: validateOpts},
+		Stdin:              rc.Stdin,
+		Yes:                rc.Yes,
+		Action:             *action,
+		BicepOnly:          *bicepOnly,
+		DeploymentMode:     *deploymentMode,
+		Only:               *only,
+		IgnoreCache:        *ignoreCache,
+		SkipVerify:         *skipVerify,
+		SkipPreflight:      *skipPreflight,
+		ClearCache:         *clearCache,
+		OwnerProvider:      *initialOwnerProvider,
+		OwnerUserID:        *initialOwnerUserID,
+		ReconcileIdentity:  *reconcileIdentity,
+		OwnerRunner:        newOwnerProvisionRunner(rc),
+		IdentityReconciler: newIdentityReconcileRunner(rc),
 	}, target)
+}
+
+func newIdentityReconcileRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, string) int {
+	return func(ctx context.Context, cfg config.Config, logger *log.Logger, webOrigin string) int {
+		return identity.Run(ctx, identity.Options{
+			Config:    cfg,
+			Log:       logger,
+			Az:        rc.Az,
+			Command:   identity.CommandReconcile,
+			Authorize: true,
+			WebOrigin: strings.TrimSpace(webOrigin),
+		})
+	}
+}
+
+func identityCommand(ctx context.Context, rc *RunContext, args []string) int {
+	if len(args) == 0 {
+		rc.Logger.Error("Usage: memwell identity bootstrap|reconcile|status [options]")
+		return 2
+	}
+	subcommand := args[0]
+	switch subcommand {
+	case identity.CommandBootstrap, identity.CommandReconcile, identity.CommandStatus:
+	default:
+		rc.Logger.Error("Unknown identity command: " + subcommand + " (expected bootstrap, reconcile or status)")
+		return 2
+	}
+	fs := flag.NewFlagSet("identity "+subcommand, flag.ContinueOnError)
+	fs.SetOutput(rc.Stderr)
+	dryRun := fs.Bool(dryRunFlag, false, "plan Graph changes without mutating resources or local state")
+	authorize := fs.Bool("authorize", false, "explicitly authorize privileged Microsoft Graph mutations")
+	adminConsent := fs.Bool("admin-consent", false, "explicitly authorize administrator consent grant for the browser scope")
+	webOrigin := fs.String("web-origin", "", "HTTPS Static Web App origin for SPA redirect/logout reconciliation")
+	outputs := fs.String("outputs", "", "alternate outputs file")
+	jsonOut := fs.Bool("json", false, "emit machine-readable status JSON")
+	yes := fs.Bool("yes", false, "alias for --authorize")
+	fs.BoolVar(yes, "y", false, "alias for --authorize")
+	fs.BoolVar(yes, nonInteractiveFlag, false, "alias for --authorize")
+	positional, code := parseInterspersed(fs, args[1:])
+	if code >= 0 {
+		return code
+	}
+	if len(positional) > 0 {
+		rc.Logger.Error("Unexpected argument for identity " + subcommand + ": " + positional[0])
+		return 2
+	}
+	dryRunRequested := *dryRun || rc.DryRun
+	if rc.Logger.DryRun() {
+		// Identity dry-run still performs read-only Graph/token inspection so the
+		// plan is accurate; the package itself blocks every mutation.
+		rc.Logger.SetDryRun(false)
+		defer rc.Logger.SetDryRun(true)
+	}
+	return identity.Run(ctx, identity.Options{
+		Config:       rc.Config,
+		Log:          rc.Logger,
+		Az:           rc.Az,
+		OutputsPath:  *outputs,
+		Command:      subcommand,
+		DryRun:       dryRunRequested,
+		Authorize:    *authorize || *yes || rc.Yes,
+		AdminConsent: *adminConsent,
+		WebOrigin:    *webOrigin,
+		JSON:         *jsonOut,
+	})
 }
 
 func provisionMenu(rc *RunContext) []string {

@@ -39,6 +39,28 @@ Teardown is **fail-closed and classification-gated**:
 The shared resource group (`rg-<base>-shared`, holding shared dependencies) is
 **kept** by default — see [Shared RG lock](#shared-rg-lock).
 
+### Persistent Entra External ID resources
+
+The External ID external tenant, API/SPA app registrations, service principals,
+administrator consent grant, billing association, user identities and email-OTP
+user flow are persistent ownership resources, not disposable dev infrastructure.
+They live outside `rg-<base>-<env>` (keep any
+`Microsoft.AzureActiveDirectory/ciamDirectories`, legacy `b2cDirectories` or
+`guestUsages` tenant/billing resource outside the disposable environment
+resource group) and are never deleted by nightly teardown:
+
+- Teardown never calls Microsoft Graph and does not delete local
+  provenance-checked `.memwell/.../outputs.json` identity configuration.
+- If the environment resource inventory contains any
+  `Microsoft.AzureActiveDirectory/*` resource, teardown fails closed before any
+  deletion (including `--dry-run` inventory) with an explicit persistent
+  identity/billing-association refusal. Move/link the external tenant to a
+  persistent resource group rather than bypassing this guard.
+- Re-provisioning reuses the existing `ENTRA_TENANT_ID`/application client IDs;
+  after SWA hostname changes use `memwell identity reconcile --authorize` or
+  `memwell provision env --reconcile-identity --yes` to update redirect/logout
+  URLs. See [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+
 ## Staging lifecycle (on demand)
 
 `.github/workflows/staging-lifecycle.yml` is a manual, protected path for the

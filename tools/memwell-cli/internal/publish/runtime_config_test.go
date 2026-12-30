@@ -57,6 +57,32 @@ func TestResolveWebRuntimeConfigDerivesExplicitOriginsAndScopes(t *testing.T) {
 	}
 }
 
+func TestResolveWebRuntimeConfigUsesIdentityOutputsAsFallback(t *testing.T) {
+	opts, _ := newPublishOptions(t, nil)
+	t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "")
+	t.Setenv("ENTRA_API_CLIENT_ID", "")
+	t.Setenv("ENTRA_SPA_CLIENT_ID", "")
+	t.Setenv("MEMORYWELL_OIDC_SCOPES", "")
+	data := &config.Outputs{
+		BFF:       map[string]any{"functionAppFqdn": "bff-mw-dev.azurewebsites.net"},
+		Functions: map[string]any{"webAppUrl": "https://web-mw-dev.azurestaticapps.net/"},
+		Identity: map[string]any{
+			"issuer":      "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+			"apiClientId": "api-from-outputs",
+			"spaClientId": "spa-from-outputs",
+		},
+	}
+	cfg, err := resolveWebRuntimeConfig(opts, data)
+	if err != nil {
+		t.Fatalf("resolveWebRuntimeConfig: %v", err)
+	}
+	if cfg.Auth == nil || cfg.Auth.ClientID != "spa-from-outputs" ||
+		cfg.Auth.Authority != "https://tenant-id.ciamlogin.com/tenant-id/v2.0" ||
+		cfg.Auth.Resource != "api://api-from-outputs" {
+		t.Fatalf("runtime auth = %+v", cfg.Auth)
+	}
+}
+
 func TestResolveWebRuntimeConfigRejectsUnsafeOrMissingValues(t *testing.T) {
 	base := func(t *testing.T) Options {
 		t.Helper()

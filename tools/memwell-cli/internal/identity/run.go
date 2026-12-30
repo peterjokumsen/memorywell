@@ -1,0 +1,341 @@
+package identity
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+// Run dispatches an identity subcommand and returns the process exit code.
+func Run(ctx context.Context, opts Options) int {
+	opts.setDefaults()
+	opts.Command = strings.ToLower(strings.TrimSpace(opts.Command))
+	switch opts.Command {
+	case CommandBootstrap, CommandReconcile, CommandStatus:
+	default:
+		opts.Log.Error("Unknown identity command: " + opts.Command + " (expected bootstrap, reconcile or status)")
+		return 2
+	}
+	opts.Log.InitCommandLog("identity-" + opts.Command)
+	if err := opts.Config.Validate(); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	switch opts.Command {
+	case CommandBootstrap:
+		return runBootstrap(ctx, opts)
+	case CommandReconcile:
+		return runReconcile(ctx, opts)
+	default:
+		return runStatus(ctx, opts)
+	}
+}
+
+func requireOwnerAuthorization(opts Options, requireConsent bool) error {
+	if opts.DryRun {
+		return nil
+	}
+	if !opts.Authorize {
+		return fmt.Errorf("identity %s performs privileged Microsoft Graph mutations; review the dry-run plan and pass --authorize explicitly", opts.Command)
+	}
+	if requireConsent && !opts.AdminConsent {
+		return fmt.Errorf("administrator consent is a privileged change; pass --admin-consent explicitly together with --authorize")
+	}
+	return nil
+}
+
+func runBootstrap(ctx context.Context, opts Options) int {
+	if err := requireOwnerAuthorization(opts, true); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	state, err := loadIdentityState(opts)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	token, err := acquireGraphToken(ctx, opts.Az, state.tenantID)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	graph := &graphClient{
+		HTTP: opts.httpClient(), Token: token, Tenant: state.tenantID, DryRun: opts.DryRun, Log: opts.Log,
+	}
+	opts.Log.Step("Discovering External ID OIDC metadata for tenant " + state.tenantID)
+	metadata, discoveryURL, err := discoverOIDC(ctx, graph, opts, state.tenantID)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	opts.Log.Success("Discovered issuer " + metadata.Issuer)
+
+	opts.Log.Step("Verifying email one-time passcode identity provider...")
+	providerID, err := ensureEmailOTPProvider(ctx, graph)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := preflightGraphReads(ctx, graph); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := validateConfiguredApplications(ctx, graph, opts, state); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+
+	apiReg, err := ensureAPIApplication(ctx, graph, opts, state)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	apiSPID, err := ensureServicePrincipal(ctx, graph, opts, apiReg.ClientID, "API application")
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	spaReg, err := ensureSPAApplication(ctx, graph, opts, state, apiReg)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	spaSPID, err := ensureServicePrincipal(ctx, graph, opts, spaReg.ClientID, "SPA application")
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if err := ensureAdminConsent(ctx, graph, opts, spaSPID, apiSPID); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	userFlowID, err := ensureUserFlow(ctx, graph, opts, spaReg.ClientID, providerID)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	updates := bootstrapIdentityUpdates(opts, state, metadata, discoveryURL, providerID, apiReg, spaReg, apiSPID, spaSPID, userFlowID)
+	if !opts.DryRun {
+		state.updateIdentity(updates)
+		if err := state.saveOutputs(opts.Config); err != nil {
+			opts.Log.Error("could not save identity configuration: " + err.Error())
+			return 1
+		}
+		opts.Log.Success("Saved identity configuration to " + state.outputsPath)
+	} else {
+		opts.Log.Info("Dry-run: would save non-secret identity configuration to " + state.outputsPath)
+		opts.Log.Success("Dry run complete; no Microsoft Graph resources or local outputs were changed.")
+		return 0
+	}
+	opts.Log.Success(fmt.Sprintf("Identity bootstrap complete for %s: API client %s, SPA client %s, user flow %s.",
+		opts.Config.Environment, apiReg.ClientID, spaReg.ClientID, userFlowID))
+	return 0
+}
+
+func bootstrapIdentityUpdates(
+	opts Options,
+	state *identityState,
+	metadata oidcMetadata,
+	discoveryURL string,
+	providerID string,
+	apiReg *apiRegistration,
+	spaReg *spaRegistration,
+	apiSPID, spaSPID, userFlowID string,
+) map[string]any {
+	scopeValues := make([]string, 0, len(apiReg.Scopes))
+	for _, scope := range apiReg.Scopes {
+		if scope.Value != "" && scope.Value != browserScopeValue {
+			scopeValues = append(scopeValues, scope.Value)
+		}
+	}
+	updates := map[string]any{
+		"tenantId":                state.tenantID,
+		"apiClientId":             apiReg.ClientID,
+		"apiAppObjectId":          apiReg.ObjectID,
+		"apiServicePrincipalId":   apiSPID,
+		"spaClientId":             spaReg.ClientID,
+		"spaAppObjectId":          spaReg.ObjectID,
+		"spaServicePrincipalId":   spaSPID,
+		"issuer":                  metadata.Issuer,
+		"discoveryUrl":            discoveryURL,
+		"jwksUri":                 metadata.JWKSURI,
+		"userFlowId":              userFlowID,
+		"emailOtpProviderId":      providerID,
+		"scopes":                  scopeValues,
+		"environment":             opts.Config.Environment,
+		"baseName":                opts.Config.BaseName,
+		"subscriptionId":          opts.Config.SubscriptionID,
+		"mcpAuthorizationServers": metadata.Issuer,
+	}
+	if state.webOrigin != "" {
+		updates["webOrigin"] = state.webOrigin
+		updates["redirectUris"] = spaReg.RedirectURIs
+		updates["logoutUrl"] = spaReg.LogoutURL
+		updates["managedRedirectUris"] = spaReg.ManagedRedirects
+		updates["managedLogoutUrl"] = spaReg.ManagedLogout
+	}
+	if existing := strings.TrimSpace(state.lookupString("mcpResourceUrl")); existing != "" {
+		updates["mcpResourceUrl"] = existing
+	}
+	if fqdn := strings.TrimSpace(state.outputs.GetString("bff.functionAppFqdn")); fqdn != "" {
+		updates["mcpResourceUrl"] = "https://" + fqdn + "/api/mcp"
+	} else if name := strings.TrimSpace(state.outputs.GetString("bff.functionAppName")); name != "" {
+		updates["mcpResourceUrl"] = "https://" + name + ".azurewebsites.net/api/mcp"
+	}
+	return updates
+}
+
+func runReconcile(ctx context.Context, opts Options) int {
+	if err := requireOwnerAuthorization(opts, false); err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	state, err := loadIdentityState(opts)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	if state.spaClientID == "" {
+		opts.Log.Error("ENTRA_SPA_CLIENT_ID is not configured; run identity bootstrap first")
+		return 1
+	}
+	if state.webOrigin == "" {
+		opts.Log.Error("web origin is required for reconciliation; provision the Static Web App or set MEMORYWELL_WEB_ORIGIN/--web-origin")
+		return 1
+	}
+	token, err := acquireGraphToken(ctx, opts.Az, state.tenantID)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	graph := &graphClient{
+		HTTP: opts.httpClient(), Token: token, Tenant: state.tenantID, DryRun: opts.DryRun, Log: opts.Log,
+	}
+	app, err := getApplicationByAppID(ctx, graph, state.spaClientID)
+	if err != nil {
+		opts.Log.Error(graphActionError("read SPA application", err).Error())
+		return 1
+	}
+	if app == nil {
+		opts.Log.Error("configured ENTRA_SPA_CLIENT_ID " + state.spaClientID + " was not found in tenant " + state.tenantID + "; refusing to create a replacement")
+		return 1
+	}
+	result, err := reconcileSPAURLs(ctx, graph, opts, state, app)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	updates := map[string]any{
+		"webOrigin":           state.webOrigin,
+		"redirectUris":        result.RedirectURIs,
+		"logoutUrl":           result.LogoutURL,
+		"managedRedirectUris": result.ManagedRedirects,
+		"managedLogoutUrl":    result.ManagedLogout,
+	}
+	if !opts.DryRun {
+		state.updateIdentity(updates)
+		if err := state.saveOutputs(opts.Config); err != nil {
+			opts.Log.Error("could not save identity configuration: " + err.Error())
+			return 1
+		}
+	}
+	if opts.DryRun {
+		opts.Log.Success("Dry run complete; no Microsoft Graph resources or local outputs were changed.")
+		return 0
+	}
+	opts.Log.Success("SPA redirect and logout URLs reconciled for " + state.webOrigin + ".")
+	return 0
+}
+
+func reconcileSPAURLs(ctx context.Context, graph *graphClient, opts Options, state *identityState, existing *application) (*spaRegistration, error) {
+	existingRedirects := []string{}
+	if existing.SPA != nil {
+		existingRedirects = append(existingRedirects, existing.SPA.RedirectURIs...)
+	}
+	previousManaged := state.lookupStringSlice("managedRedirectUris")
+	desiredRedirect := state.webOrigin + "/"
+	removed, added := []string{}, []string{}
+	redirects := reconcileRedirectURIs(existingRedirects, previousManaged, desiredRedirect, &removed, &added)
+	for _, uri := range removed {
+		opts.Log.Info("Removing obsolete MemoryWell-managed SPA redirect URI: " + uri)
+	}
+	for _, uri := range added {
+		opts.Log.Info("Adding SPA redirect URI: " + uri)
+	}
+	existingLogout := ""
+	if existing.Web != nil {
+		existingLogout = strings.TrimSpace(existing.Web.LogoutURL)
+	}
+	desiredLogout := logoutTarget(state.webOrigin)
+	previousLogout := strings.TrimSpace(state.lookupString("managedLogoutUrl"))
+	logout := existingLogout
+	managedLogout := previousLogout
+	if existingLogout == desiredLogout || existingLogout == "" || isSWAManagedURI(existingLogout) || (previousLogout != "" && existingLogout == previousLogout) {
+		logout, managedLogout = desiredLogout, desiredLogout
+	} else {
+		opts.Log.Warn("Preserving owner-managed SPA logout URL " + existingLogout + " (expected deployment URL is " + desiredLogout + ").")
+	}
+	update := map[string]any{}
+	if !stringSlicesEqual(existingRedirects, redirects) {
+		update["spa"] = spaApplication{RedirectURIs: redirects}
+	}
+	if existingLogout != logout {
+		update["web"] = webApplication{LogoutURL: logout}
+		opts.Log.Info("Reconciling SPA logout URL to " + logout)
+	}
+	if len(update) > 0 && graph.DryRun {
+		opts.Log.Info("Dry-run: would update SPA redirect/logout URLs.")
+	} else if len(update) > 0 {
+		if err := graph.patch(ctx, "/applications/"+url.PathEscape(existing.ID), update); err != nil {
+			return nil, graphActionError("reconcile SPA redirect and logout URLs", err)
+		}
+		opts.Log.Success("Updated SPA redirect and logout URLs")
+	} else {
+		opts.Log.Info("SPA redirect and logout URLs are already reconciled (idempotent).")
+	}
+	return &spaRegistration{
+		ObjectID:         existing.ID,
+		ClientID:         existing.AppID,
+		RedirectURIs:     redirects,
+		LogoutURL:        logout,
+		ManagedLogout:    managedLogout,
+		ManagedRedirects: []string{desiredRedirect},
+	}, nil
+}
+
+func runStatus(_ context.Context, opts Options) int {
+	state, err := loadIdentityState(opts)
+	if err != nil {
+		opts.Log.Error(err.Error())
+		return 1
+	}
+	report := map[string]any{
+		"environment": opts.Config.Environment,
+		"baseName":    opts.Config.BaseName,
+		"tenantId":    state.tenantID,
+		"apiClientId": state.apiClientID,
+		"spaClientId": state.spaClientID,
+		"webOrigin":   state.webOrigin,
+		"configured":  state.tenantID != "" && state.spaClientID != "",
+		"outputsPath": state.outputsPath,
+	}
+	for _, key := range []string{"issuer", "discoveryUrl", "jwksUri", "userFlowId", "emailOtpProviderId", "managedRedirectUris", "managedLogoutUrl"} {
+		if value, ok := state.previousState[key]; ok {
+			report[key] = value
+		}
+	}
+	if opts.JSON {
+		encoded, _ := json.MarshalIndent(report, "", "  ")
+		fmt.Fprintln(opts.Log.Data(), string(encoded))
+		return 0
+	}
+	opts.Log.Info("Identity environment: " + opts.Config.Environment)
+	opts.Log.Info("Tenant ID: " + state.tenantID)
+	opts.Log.Info("API client ID: " + state.apiClientID)
+	opts.Log.Info("SPA client ID: " + state.spaClientID)
+	opts.Log.Info("Issuer: " + state.lookupString("issuer"))
+	opts.Log.Info("User flow ID: " + state.lookupString("userFlowId"))
+	return 0
+}

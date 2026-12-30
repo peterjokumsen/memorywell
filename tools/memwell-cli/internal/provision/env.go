@@ -153,6 +153,40 @@ func (o *Options) lookup(name string) string {
 	return o.Lookup(name)
 }
 
+func identityOutputKey(name string) string {
+	switch name {
+	case "ENTRA_EXTERNAL_ID_ISSUER":
+		return "identity.issuer"
+	case "ENTRA_API_CLIENT_ID":
+		return "identity.apiClientId"
+	case "ENTRA_TENANT_ID":
+		return "identity.tenantId"
+	case "ENTRA_JWKS_URI":
+		return "identity.jwksUri"
+	case "ENTRA_DISCOVERY_URL":
+		return "identity.discoveryUrl"
+	case "MCP_RESOURCE_URL":
+		return "identity.mcpResourceUrl"
+	case "MCP_AUTHORIZATION_SERVERS":
+		return "identity.mcpAuthorizationServers"
+	default:
+		return ""
+	}
+}
+
+// lookupSetting resolves an explicit environment override first, then the
+// non-secret identity configuration written by `memwell identity`.
+func (o *Options) lookupSetting(outputs *config.Outputs, name string) string {
+	if value := strings.TrimSpace(o.lookup(name)); value != "" {
+		return value
+	}
+	key := identityOutputKey(name)
+	if key == "" || outputs == nil {
+		return ""
+	}
+	return strings.TrimSpace(outputs.GetString(key))
+}
+
 func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 	inputs := append([]string{}, o.profileFingerprintInputs()...)
 	for _, path := range []string{
@@ -184,7 +218,7 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 		"INTEGRATION_ALLOWED_SCOPES",
 		"INTEGRATION_ALLOWED_CLIENT_IDS",
 	} {
-		inputs = append(inputs, name+"="+o.lookup(name))
+		inputs = append(inputs, name+"="+o.lookupSetting(outputs, name))
 	}
 	return o.infraFingerprint(inputs...)
 }
@@ -573,13 +607,13 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
 			"corsAllowedOrigins="+opts.lookup("CORS_ALLOWED_ORIGINS"),
 			"bffFunctionsSubnetId="+opts.networkOutput(outputs, paramBffFunctionsSubnetID),
-			"entraIssuer="+opts.lookup("ENTRA_EXTERNAL_ID_ISSUER"),
-			"entraApiClientId="+opts.lookup("ENTRA_API_CLIENT_ID"),
-			"entraTenantId="+opts.lookup("ENTRA_TENANT_ID"),
-			"entraJwksUri="+opts.lookup("ENTRA_JWKS_URI"),
-			"entraDiscoveryUrl="+opts.lookup("ENTRA_DISCOVERY_URL"),
-			"mcpResourceUrl="+opts.lookup("MCP_RESOURCE_URL"),
-			"mcpAuthorizationServers="+opts.lookup("MCP_AUTHORIZATION_SERVERS"),
+			"entraIssuer="+opts.lookupSetting(outputs, "ENTRA_EXTERNAL_ID_ISSUER"),
+			"entraApiClientId="+opts.lookupSetting(outputs, "ENTRA_API_CLIENT_ID"),
+			"entraTenantId="+opts.lookupSetting(outputs, "ENTRA_TENANT_ID"),
+			"entraJwksUri="+opts.lookupSetting(outputs, "ENTRA_JWKS_URI"),
+			"entraDiscoveryUrl="+opts.lookupSetting(outputs, "ENTRA_DISCOVERY_URL"),
+			"mcpResourceUrl="+opts.lookupSetting(outputs, "MCP_RESOURCE_URL"),
+			"mcpAuthorizationServers="+opts.lookupSetting(outputs, "MCP_AUTHORIZATION_SERVERS"),
 			"integrationAllowedScopes="+opts.lookup("INTEGRATION_ALLOWED_SCOPES"),
 			"integrationAllowedClientIds="+opts.lookup("INTEGRATION_ALLOWED_CLIENT_IDS"),
 			fmt.Sprintf("enableDevSyntheticUsers=%t", cfg.DevSyntheticUsersEnabled()),
