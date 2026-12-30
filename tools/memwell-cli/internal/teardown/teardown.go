@@ -348,13 +348,16 @@ func (o *Options) resourceInventoryProblem(resources []resourceInfo) bool {
 		if len(resource.Tags) == 0 {
 			continue
 		}
-		if reason := o.classificationProblem(resource.Tags); reason != "" && !o.legacyManagedAppClassificationAllowed(resource) {
-			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
-			return true
+		reason := o.classificationProblem(resource.Tags)
+		if reason == "" {
+			continue
 		}
-		if reason := o.classificationProblem(resource.Tags); reason != "" {
+		if o.legacyManagedAppClassificationAllowed(resource) {
 			o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
+			continue
 		}
+		o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
+		return true
 	}
 	return false
 }
