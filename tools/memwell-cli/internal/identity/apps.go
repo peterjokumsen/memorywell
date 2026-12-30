@@ -296,7 +296,11 @@ func validateConfiguredApplications(ctx context.Context, graph *graphClient, opt
 			return err
 		}
 	}
-	spaApp, err := locateSPAApplication(ctx, graph, opts, state)
+	apiClientID := state.apiClientID
+	if apiApp != nil {
+		apiClientID = apiApp.AppID
+	}
+	spaApp, err := locateSPAApplication(ctx, graph, opts, state, apiClientID)
 	if err != nil {
 		return err
 	}
@@ -514,7 +518,7 @@ func isServicePrincipalAppPropagationError(err error) bool {
 }
 
 func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, apiReg *apiRegistration) (*spaRegistration, error) {
-	existing, err := locateSPAApplication(ctx, graph, opts, state)
+	existing, err := locateSPAApplication(ctx, graph, opts, state, apiReg.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +578,7 @@ func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 	return reconcileSPAApplication(ctx, graph, opts, state, apiReg, existing, apiAccess)
 }
 
-func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (*application, error) {
+func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, apiClientID string) (*application, error) {
 	if state.spaClientID != "" {
 		app, err := getApplicationByAppID(ctx, graph, state.spaClientID)
 		if err != nil {
@@ -586,10 +590,12 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		if err := validateRecordedAppObjectID(app, state, "spaAppObjectId", "SPA application"); err != nil {
 			return nil, err
 		}
-		if err := validateApplicationOwnership(app, opts, appRoleSPA, state.spaFromState,
-			"configured SPA application is untagged and has no recorded MemoryWell ownership for this environment"); err != nil {
+		allowUntagged := state.spaFromState || legacySPAAdoptionVerified(app, opts, apiClientID)
+		if err := validateApplicationOwnership(app, opts, appRoleSPA, allowUntagged,
+			"configured SPA application is untagged and does not verify as the legacy MemoryWell SPA bound to API "+apiClientID+" for environment "+opts.Config.Environment); err != nil {
 			return nil, err
 		}
+		opts.logLegacyAdoption(app, allowUntagged && !hasOwnershipTags(app.Tags))
 		return app, nil
 	}
 	matches, err := findApplicationsByDisplayName(ctx, graph, spaDisplayName(opts))
@@ -600,16 +606,48 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		return nil, fmt.Errorf("multiple SPA applications named %q exist in tenant %s; refusing duplicate selection", spaDisplayName(opts), state.tenantID)
 	}
 	if len(matches) == 1 {
-		if err := validateApplicationOwnership(&matches[0], opts, appRoleSPA, false,
-			"untagged SPA application discovered by display name is not verified MemoryWell ownership"); err != nil {
+		allowUntagged := legacySPAAdoptionVerified(&matches[0], opts, apiClientID)
+		if err := validateApplicationOwnership(&matches[0], opts, appRoleSPA, allowUntagged,
+			"untagged SPA application discovered by display name is not verified as the legacy MemoryWell SPA bound to API "+apiClientID+" for environment "+opts.Config.Environment); err != nil {
 			return nil, err
 		}
 		if err := validateRecordedAppObjectID(&matches[0], state, "spaAppObjectId", "SPA application"); err != nil {
 			return nil, err
 		}
+		opts.logLegacyAdoption(&matches[0], allowUntagged && !hasOwnershipTags(matches[0].Tags))
 		return &matches[0], nil
 	}
 	return nil, nil
+}
+
+func legacySPAAdoptionVerified(app *application, opts Options, apiClientID string) bool {
+	if app == nil || strings.TrimSpace(apiClientID) == "" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(app.DisplayName), spaDisplayName(opts)) {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(app.SignInAudience), defaultAudience) {
+		return false
+	}
+	for _, entry := range app.RequiredResourceAccess {
+		if !strings.EqualFold(strings.TrimSpace(entry.ResourceAppID), strings.TrimSpace(apiClientID)) {
+			continue
+		}
+		for _, access := range entry.ResourceAccess {
+			if strings.EqualFold(strings.TrimSpace(access.Type), "Scope") && strings.TrimSpace(access.ID) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (o Options) logLegacyAdoption(app *application, adopted bool) {
+	if !adopted || o.Log == nil {
+		return
+	}
+	o.Log.Warn("Adopting verified legacy untagged MemoryWell SPA application " + app.AppID + " and adding ownership tags; API binding verified.")
 }
 
 func reconcileSPAApplication(

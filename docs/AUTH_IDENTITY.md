@@ -156,8 +156,12 @@ Standalone identity maintenance commands remain available:
    or service-principal IDs, and cross-environment reuse fail closed before
    writes. Deliberate adoption of the owner's existing API registration is
    allowed only when its explicit ID verifies via `api://<client-id>`/expected
-   display name; the app is then tagged for safe idempotent retry. Partial
-   failures create no duplicates on rerun.
+   display name; the app is then tagged for safe idempotent retry. A legacy
+   untagged environment-scoped `memorywell-<env>-spa` app is adopted only when
+   it verifies as the MemoryWell SPA bound to the intended API registration
+   (exact environment-scoped name/single-tenant audience and API scope
+   `requiredResourceAccess`), then tagged; untagged/unrelated apps otherwise
+   fail closed. Partial failures create no duplicates on rerun.
 4. Reuses the configured API registration (or a uniquely named tagged
    `memorywell-<env>-api` registration), ensures the `api://<client-id>`
    identifier URI, v2 access tokens (`requestedAccessTokenVersion=2`) and the

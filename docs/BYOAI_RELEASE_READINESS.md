@@ -122,7 +122,8 @@ CI tests.
   untagged display-name adoption, unrelated/ambiguous apps, API/SPA ID equality,
   recorded object/service-principal conflicts and cross-environment reuse fail
   closed before writes (deliberate verified adoption of the owner's existing API
-  registration remains supported). Operator certificate handling preserves all
+  registration remains supported; legacy untagged environment SPA adoption
+  requires verified API-scope binding and adds ownership tags). Operator certificate handling preserves all
   unrelated owner `keyCredentials`, validates key/cert match, expiry, file mode
   and credential identity, writes atomically, requires explicit
   `--rotate-operator-certificate` for recovery/rotation, and reports

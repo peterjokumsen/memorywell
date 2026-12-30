@@ -112,8 +112,10 @@ secrets) and mocked-response tests in CI:
   display-name matches, ambiguous/unrelated apps, API/SPA ID equality and
   recorded service-principal conflicts fail closed before writes. Deliberate
   adoption of the owner's existing API registration is allowed only when its
-  explicit ID and identifier URI/display name verify; new/changed apps are
-  tagged for safe partial-failure retry without duplicates.
+  explicit ID and identifier URI/display name verify; a legacy untagged
+  environment-scoped SPA is adopted only when verified bound to the intended
+  API registration via `requiredResourceAccess`, then tagged; new/changed apps
+  are tagged for safe partial-failure retry without duplicates.
 - When the Azure CLI token lacks the required delegated Graph permissions but
   has app-management scopes (`Application.ReadWrite.All` and
   `AppRoleAssignment.ReadWrite.All`), an authorized bootstrap creates/reuses a

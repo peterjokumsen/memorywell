@@ -681,3 +681,68 @@ func TestEnsureOperatorCertificateReuseRecoveryAndMismatchBranches(t *testing.T)
 		t.Fatal("invalid PEM accepted")
 	}
 }
+
+func TestLegacyUntaggedMemoryWellSpaRequiresVerifiedAPIBindingForAdoption(t *testing.T) {
+	t.Run("verified legacy SPA is adopted and tagged", func(t *testing.T) {
+		h := newHarness(t)
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+		h.env["ENTRA_TENANT_DOMAIN"] = "memorywelldev"
+		h.entra.addApp(map[string]any{
+			"displayName":    "memorywell-dev-spa",
+			"appId":          "legacy-spa-client",
+			"signInAudience": defaultAudience,
+			"requiredResourceAccess": []any{map[string]any{
+				"resourceAppId":  apiClientID,
+				"resourceAccess": []any{map[string]any{"id": "legacy-access-scope", "type": "Scope"}},
+			}},
+			"spa": map[string]any{"redirectUris": []any{"https://custom.example/"}},
+			"web": map[string]any{"logoutUrl": "https://custom.example/"},
+		})
+		opts := h.options(CommandBootstrap, func(o *Options) {
+			o.Authorize = true
+			o.AdminConsent = true
+			o.WebOrigin = "https://web-memwell-dev.azurestaticapps.net/"
+		})
+		if code := Run(context.Background(), opts); code != 0 {
+			t.Fatalf("code = %d\n%s", code, h.out.String())
+		}
+		if !strings.Contains(h.out.String(), "Adopting verified legacy untagged MemoryWell SPA") {
+			t.Fatalf("adoption not reported:\n%s", h.out.String())
+		}
+		spas := h.entra.appByDisplayName("memorywell-dev-spa")
+		if len(spas) != 1 {
+			t.Fatalf("SPA apps = %d, want 1", len(spas))
+		}
+		tags := toStringSlice(spas[0]["tags"].([]any))
+		if !ownershipTagsMatch(tags, opts, appRoleSPA) {
+			t.Fatalf("adopted SPA tags = %#v", tags)
+		}
+	})
+
+	t.Run("untagged SPA without API binding is rejected before writes", func(t *testing.T) {
+		h := newHarness(t)
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+		h.entra.addApp(map[string]any{
+			"displayName":            "memorywell-dev-spa",
+			"appId":                  "unrelated-spa-client",
+			"signInAudience":         defaultAudience,
+			"requiredResourceAccess": []any{},
+		})
+		opts := h.options(CommandBootstrap, func(o *Options) {
+			o.Authorize = true
+			o.AdminConsent = true
+			o.WebOrigin = "https://web.example/"
+		})
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1\n%s", code, h.out.String())
+		}
+		if !strings.Contains(h.out.String(), "untagged SPA application") {
+			t.Fatalf("output = %s", h.out.String())
+		}
+		if h.entra.mutationCount() != 0 {
+			t.Fatalf("unrelated SPA adoption mutated %d times", h.entra.mutationCount())
+		}
+	})
+}
