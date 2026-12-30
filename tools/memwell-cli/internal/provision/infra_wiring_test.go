@@ -61,6 +61,9 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 	if strings.Contains(swa, "staticSites/config") || strings.Contains(swa, "backends") {
 		t.Errorf("swa.bicep should not configure linked backend/app settings")
 	}
+	if !strings.Contains(swa, "type: sku == 'Free' ? 'None' : 'SystemAssigned'") {
+		t.Errorf("swa.bicep must avoid managed identities on SWA Free while preserving Standard behavior")
+	}
 	for _, expected := range []string{"param swaSku string = 'Free'", "sku: swaSku", "output webAppSku string = swa.outputs.sku"} {
 		if !strings.Contains(functions, expected) {
 			t.Errorf("functions.bicep missing SWA Free wiring %q", expected)
