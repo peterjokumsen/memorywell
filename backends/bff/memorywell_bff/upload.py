@@ -290,7 +290,7 @@ class BffUploadService:
         # locks or read-then-delete checks. Leave unlinked content-addressed
         # blobs for conservative deferred cleanup instead of risking media loss.
         _ = stored, memory_id, chronicle_id
-        return
+        await _sleep(0)
 
     async def _authorize_scope(
         self,
