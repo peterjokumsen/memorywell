@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
+import json
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
-from memwell_ci import sonar_scanner
+from memwell_ci import cli, sonar_scanner
 from memwell_ci.sonar_config import ScannerPin
 
 VERSION = "8.5.0.16571"
@@ -198,6 +201,43 @@ class ScannerToolchainTests(unittest.TestCase):
                         missing_binary.read_bytes()
                     ),
                 )
+
+    def test_cli_sonar_tool_install_subcommand_writes_runner_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            executable = root / "sonar-scanner"
+            executable.write_text("#!/bin/sh\necho 'SonarScanner CLI 8.5.0.16571'\n", encoding="utf-8")
+            executable.chmod(0o755)
+            output = root / "github-output"
+            env_file = root / "github-env"
+            path_file = root / "github-path"
+            tool = sonar_scanner.ScannerTool(
+                executable, VERSION, root, True, "a" * 64
+            )
+            stdout = io.StringIO()
+            with mock.patch.object(
+                sonar_scanner, "ensure_scanner_tool", return_value=tool
+            ), mock.patch.object(Path, "home", return_value=root):
+                with contextlib.redirect_stdout(stdout):
+                    code = cli.main(
+                        [
+                            "sonar-tool",
+                            "install",
+                            "--root",
+                            str(root),
+                            "--github-output",
+                            str(output),
+                            "--github-env",
+                            str(env_file),
+                            "--github-path",
+                            str(path_file),
+                        ]
+                    )
+            self.assertEqual(code, 0, stdout.getvalue())
+            self.assertIn(f"version={VERSION}", output.read_text())
+            self.assertIn(f"SONAR_SCANNER_VERSION={VERSION}", env_file.read_text())
+            self.assertIn(str(root / ".local" / "bin"), path_file.read_text())
+            self.assertTrue((root / ".local" / "bin" / "sonar-scanner").is_symlink())
 
     def test_unsafe_zip_symlink_entry_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

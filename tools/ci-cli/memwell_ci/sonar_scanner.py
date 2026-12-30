@@ -378,12 +378,16 @@ def configure_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "sonar-tool", help="Install or verify the pinned SonarScanner CLI"
     )
-    parser.add_argument("--root", default=".")
-    parser.add_argument("--cache-root", default="")
-    parser.add_argument("--github-output", default="")
-    parser.add_argument("--github-env", default="")
-    parser.add_argument("--github-path", default="")
-    parser.set_defaults(func=_cmd_install)
+    commands = parser.add_subparsers(dest="sonar_tool_command", required=True)
+    install = commands.add_parser(
+        "install", help="Download/verify the pinned scanner and update runner paths"
+    )
+    install.add_argument("--root", default=".")
+    install.add_argument("--cache-root", default="")
+    install.add_argument("--github-output", default="")
+    install.add_argument("--github-env", default="")
+    install.add_argument("--github-path", default="")
+    install.set_defaults(func=_cmd_install)
 
 
 def _append_line(path_value: str, line: str) -> None:
