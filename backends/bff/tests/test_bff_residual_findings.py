@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import jwt
@@ -146,9 +147,9 @@ def make_app(store: InMemoryBffCosmosStore, verifier, blobs: Any | None = None):
     )
 
 
-def image_bytes() -> bytes:
+def image_bytes(color: tuple[int, int, int] = (20, 140, 200)) -> bytes:
     output = io.BytesIO()
-    Image.new("RGB", (32, 24), (20, 140, 200)).save(output, format="PNG")
+    Image.new("RGB", (32, 24), color).save(output, format="PNG")
     return output.getvalue()
 
 
@@ -815,6 +816,224 @@ async def test_media_recovers_after_completion_failure() -> None:
     assert json.loads(retried_media.text)["kind"] == "photo"
 
 
+def _kind_payload(kind: str, marker: int) -> tuple[str, str, str, bytes]:
+    if kind == "photo":
+        return (
+            "photo",
+            "photo.png",
+            "image/png",
+            image_bytes((40 * marker, 140, 200)),
+        )
+    return ("voice", "voice.mp3", "audio/mpeg", b"ID3" + bytes([marker]) + b"\x00" * 64)
+
+
+async def _media_upload(memory_id: str, kind: str, marker: int) -> tuple[str, bytes, bytes]:
+    form_kind, filename, file_type, data = _kind_payload(kind, marker)
+    content_type, body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", memory_id),
+            ("kind", form_kind),
+            ("file", (filename, file_type, data)),
+        ]
+    )
+    return content_type, body, data
+
+
+@dataclass
+class _DelayedMediaFixture:
+    store: FlakyIdempotencyStore
+    blobs: InMemoryMediaBlobStore
+    token: Any
+    app: Any
+    memory_id: str
+    media_path: str
+    old_type: str
+    old_body: bytes
+    new_type: str
+    new_body: bytes
+    new_data: bytes
+    old_hash: str
+    new_hash: str
+    media_field: str
+    old_doc_id: str
+    new_doc_id: str
+
+
+async def _create_delayed_media_fixture(kind: str) -> _DelayedMediaFixture:
+    store = FlakyIdempotencyStore()
+    store.fail_idempotency_completion = False
+    await seed(store)
+    await add_grant(store, client_id="client-a", scopes=ALL_SCOPES)
+    await add_grant(store, client_id="client-b", scopes=ALL_SCOPES)
+    blobs = InMemoryMediaBlobStore()
+    token, verifier = token_fixture()
+    app = make_app(store, verifier, blobs)
+    memory, _ = await create_memory(app, token("subject-1", "client-a"))
+    memory_id = memory["id"]
+    media_path = f"https://api.test/api/v1/chronicles/c1/memories/{memory_id}/media"
+    old_type, old_body, old_data = await _media_upload(memory_id, kind, 1)
+    new_type, new_body, new_data = await _media_upload(memory_id, kind, 2)
+    return _DelayedMediaFixture(
+        store=store,
+        blobs=blobs,
+        token=token,
+        app=app,
+        memory_id=memory_id,
+        media_path=media_path,
+        old_type=old_type,
+        old_body=old_body,
+        new_type=new_type,
+        new_body=new_body,
+        new_data=new_data,
+        old_hash=hashlib.sha256(old_data).hexdigest(),
+        new_hash=hashlib.sha256(new_data).hexdigest(),
+        media_field="photoMedia" if kind == "photo" else "audioMedia",
+        old_doc_id=str(
+            Uuid5.create(f"idempotency|{ISSUER.lower()}|subject-1|client-a|delayed-old")
+        ),
+        new_doc_id=str(
+            Uuid5.create(f"idempotency|{ISSUER.lower()}|subject-1|client-b|replacement-new")
+        ),
+    )
+
+
+async def _simulate_delayed_replacement(
+    fixture: _DelayedMediaFixture,
+) -> dict[tuple[str, str], Any]:
+    old_headers = bearer(
+        fixture.token("subject-1", "client-a"),
+        **{
+            "Content-Type": fixture.old_type,
+            "Idempotency-Key": "delayed-old",
+            "X-Request-Id": "req-old-attach",
+        },
+    )
+    fixture.store.fail_idempotency_completion = True
+    failed_old = await fixture.app.handlers.contributor_memory_media(
+        BffHttpRequest("POST", fixture.media_path, old_headers, fixture.old_body)
+    )
+    assert failed_old.status_code == 500
+    old_doc = await fixture.store.find_async("memories", fixture.memory_id, "c1")
+    assert old_doc is not None
+    assert old_doc[fixture.media_field]["contentHash"] == fixture.old_hash
+    pending = await fixture.store.find_async("idempotencyKeys", fixture.old_doc_id, "subject-1")
+    assert pending is not None and pending["status"] == "pending"
+    new_headers = bearer(
+        fixture.token("subject-1", "client-b"),
+        **{
+            "Content-Type": fixture.new_type,
+            "Idempotency-Key": "replacement-new",
+            "X-Request-Id": "req-new-attach",
+        },
+    )
+    replaced = await fixture.app.handlers.contributor_memory_media(
+        BffHttpRequest("POST", fixture.media_path, new_headers, fixture.new_body)
+    )
+    assert replaced.status_code == 200, replaced.text
+    current = await fixture.store.find_async("memories", fixture.memory_id, "c1")
+    assert current is not None
+    assert current[fixture.media_field]["contentHash"] == fixture.new_hash
+    assert current.get("idempotencyEvidence", {}).get(fixture.old_doc_id)
+    assert fixture.new_doc_id in current["idempotencyEvidence"]
+    snapshot = dict(fixture.blobs._blobs)
+    prefix = f"{fixture.memory_id}/"
+    assert any(name.startswith(prefix + fixture.old_hash) for _, name in snapshot)
+    assert any(name.startswith(prefix + fixture.new_hash) for _, name in snapshot)
+    return snapshot
+
+
+async def _expire_pending_lease(store: FlakyIdempotencyStore, doc_id: str) -> None:
+    def expire_lease(document: dict[str, Any]) -> dict[str, Any]:
+        document["leaseExpiresAt"] = "2020-01-01T00:00:00+00:00"
+        return document
+
+    updated = await store.mutate_entity_async("idempotencyKeys", doc_id, "subject-1", expire_lease)
+    assert updated is not None
+
+
+async def _assert_delayed_conflict_retry(
+    fixture: _DelayedMediaFixture, snapshot: dict[tuple[str, str], Any]
+) -> None:
+    await _expire_pending_lease(fixture.store, fixture.old_doc_id)
+    delayed_headers = bearer(
+        fixture.token("subject-1", "client-a"),
+        **{
+            "Content-Type": fixture.old_type,
+            "Idempotency-Key": "delayed-old",
+            "X-Request-Id": "req-delayed-retry",
+        },
+    )
+    delayed = await fixture.app.handlers.contributor_memory_media(
+        BffHttpRequest("POST", fixture.media_path, delayed_headers, fixture.old_body)
+    )
+    assert delayed.status_code == 409, delayed.text
+    conflict_detail = json.loads(delayed.text)["detail"]
+    assert "superseded" in conflict_detail.lower()
+    current = await fixture.store.find_async("memories", fixture.memory_id, "c1")
+    assert current is not None
+    assert current[fixture.media_field]["contentHash"] == fixture.new_hash
+    assert current.get("idempotencyEvidence", {}).get(fixture.old_doc_id)
+    assert dict(fixture.blobs._blobs) == snapshot
+    completed = await fixture.store.find_async("idempotencyKeys", fixture.old_doc_id, "subject-1")
+    assert completed is not None
+    assert completed["status"] == "completed" and completed["statusCode"] == 409
+
+    replay_headers = {**delayed_headers, "X-Request-Id": "req-delayed-replay"}
+    replayed = await fixture.app.handlers.contributor_memory_media(
+        BffHttpRequest("POST", fixture.media_path, replay_headers, fixture.old_body)
+    )
+    assert replayed.status_code == 409
+    assert json.loads(replayed.text)["detail"] == conflict_detail
+    assert dict(fixture.blobs._blobs) == snapshot
+    after_replay = await fixture.store.find_async("memories", fixture.memory_id, "c1")
+    assert after_replay is not None
+    assert after_replay[fixture.media_field]["contentHash"] == fixture.new_hash
+    query = "photo&variant=original" if fixture.media_field == "photoMedia" else "voice"
+    retrieved = await fixture.app.handlers.contributor_memory_media(
+        BffHttpRequest(
+            "GET",
+            f"{fixture.media_path}?kind={query}",
+            bearer(fixture.token("subject-1", "client-b")),
+        )
+    )
+    assert retrieved.status_code == 200
+    assert retrieved.body == fixture.new_data
+
+
+async def _assert_delayed_audit(store: FlakyIdempotencyStore, old_hash: str, new_hash: str) -> None:
+    audit = await store.list_async("auditEvents", {"householdId": "h1"})
+    retried_audit = [event for event in audit if event["requestId"] == "req-delayed-retry"]
+    assert len(retried_audit) == 1
+    assert retried_audit[0]["operation"] == "media.attach"
+    assert retried_audit[0]["statusCode"] == 409
+    assert retried_audit[0]["result"] == "error"
+    assert any(
+        event["requestId"] == "req-new-attach"
+        and event["operation"] == "media.attach"
+        and event["statusCode"] == 200
+        and event["result"] == "success"
+        for event in audit
+    )
+    serialized_audit = json.dumps(audit)
+    assert old_hash not in serialized_audit and new_hash not in serialized_audit
+
+
+async def _assert_delayed_retry_after_replacement(kind: str) -> None:
+    fixture = await _create_delayed_media_fixture(kind)
+    snapshot = await _simulate_delayed_replacement(fixture)
+    await _assert_delayed_conflict_retry(fixture, snapshot)
+    await _assert_delayed_audit(fixture.store, fixture.old_hash, fixture.new_hash)
+
+
+async def test_delayed_photo_retry_after_replacement_is_audited_conflict() -> None:
+    await _assert_delayed_retry_after_replacement("photo")
+
+
+async def test_delayed_audio_retry_after_replacement_is_audited_conflict() -> None:
+    await _assert_delayed_retry_after_replacement("voice")
+
+
 async def test_transcript_recovers_after_completion_failure() -> None:
     store = FlakyIdempotencyStore()
     store.fail_idempotency_completion = False
@@ -1049,6 +1268,114 @@ async def test_historical_date_filters_use_effective_date_and_consistent_paging(
     )
     assert [item["id"] for item in json.loads(century_leap.text)["items"]] == ["leap-century-valid"]
     assert json.loads(century_leap.text)["total"] == 1
+
+
+async def test_late_day_timestamp_fallback_filters_counts_and_pages_consistently() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await add_grant(store)
+    base = {
+        "householdId": "h1",
+        "chronicleId": "c1",
+        "contributorId": "contrib-1",
+        "text": "memory",
+        "body": "memory",
+    }
+    documents = [
+        {
+            **base,
+            "id": "late-valid",
+            "createdAt": "2026-01-31T22:30:00Z",
+        },
+        {
+            **base,
+            "id": "late-valid-invalid-date",
+            "date": "2026-02-30",
+            "createdAt": "2026-01-31T23:59:58Z",
+        },
+        {
+            **base,
+            "id": "late-valid-offset",
+            "createdAt": "2026-01-31T23:30:00+02:00",
+        },
+        {
+            **base,
+            "id": "invalid-hour",
+            "createdAt": "2026-01-31T24:00:00Z",
+        },
+        {
+            **base,
+            "id": "invalid-minute",
+            "createdAt": "2026-01-31T22:60:00Z",
+        },
+        {
+            **base,
+            "id": "invalid-second",
+            "createdAt": "2026-01-31T22:00:60Z",
+        },
+        {
+            **base,
+            "id": "invalid-created-date",
+            "createdAt": "2026-02-30T22:00:00Z",
+        },
+        {
+            **base,
+            "id": "valid-date-invalid-created",
+            "date": "2026-01-30",
+            "createdAt": "2026-01-31T24:00:00Z",
+        },
+        {
+            **base,
+            "id": "before-range",
+            "createdAt": "2026-01-31T19:59:59Z",
+        },
+        {
+            **base,
+            "id": "after-range",
+            "createdAt": "2026-02-01T00:00:01Z",
+        },
+    ]
+    for document in documents:
+        await store.upsert_async("memories", document)
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    path = "https://api.test/api/v1/chronicles/c1/memories"
+    late_page = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "GET",
+            f"{path}?from=2026-01-31T20:00:00Z&to=2026-01-31T23:59:59Z&limit=2&offset=0",
+            bearer(token()),
+        )
+    )
+    assert late_page.status_code == 200
+    payload = json.loads(late_page.text)
+    assert payload["total"] == 3
+    assert payload["hasMore"] is True
+    assert [item["id"] for item in payload["items"]] == [
+        "late-valid-invalid-date",
+        "late-valid",
+    ]
+    late_next = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "GET",
+            f"{path}?from=2026-01-31T20:00:00Z&to=2026-01-31T23:59:59Z&limit=2&offset=2",
+            bearer(token()),
+        )
+    )
+    next_payload = json.loads(late_next.text)
+    assert [item["id"] for item in next_payload["items"]] == ["late-valid-offset"]
+    assert next_payload["hasMore"] is False
+    assert next_payload["total"] == 3
+    date_precedence = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "GET",
+            f"{path}?from=2026-01-30&to=2026-01-30",
+            bearer(token()),
+        )
+    )
+    precedence_payload = json.loads(date_precedence.text)
+    assert precedence_payload["total"] == 1
+    assert [item["id"] for item in precedence_payload["items"]] == ["valid-date-invalid-created"]
 
 
 async def test_two_clients_same_key_have_distinct_memory_ids_and_journals() -> None:

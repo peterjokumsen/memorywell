@@ -65,10 +65,12 @@ Optional variables: `STAGING_ENABLE_KEYVAULT_PRIVATE_ENDPOINT`,
 `CORS_ALLOWED_ORIGINS`, `SWA_SKU` (default `Free`; `Standard` only for an
 owner-approved recorded blocker), `ENTRA_EXTERNAL_ID_ISSUER`,
 `ENTRA_API_CLIENT_ID`, `ENTRA_SPA_CLIENT_ID`, `ENTRA_TENANT_ID`,
-`ENTRA_JWKS_URI`, `MCP_RESOURCE_URL`, `INTEGRATION_ALLOWED_SCOPES` and
-optional explicit `MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN` HTTPS
-overrides used to generate the deployed browser runtime config. Missing or
-invalid browser OIDC/API config fails the web publish before deployment.
+`ENTRA_JWKS_URI`, `ENTRA_DISCOVERY_URL`, `MCP_RESOURCE_URL`,
+`MCP_AUTHORIZATION_SERVERS`, `INTEGRATION_ALLOWED_SCOPES`,
+`INTEGRATION_ALLOWED_CLIENT_IDS` and optional explicit
+`MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN` HTTPS overrides used to
+generate the deployed browser runtime config. Missing or invalid browser
+OIDC/API config fails the web publish before deployment.
 
 Setup is one-time and manual: Azure app registration + RBAC, then GitHub
 environment/secrets/variables.

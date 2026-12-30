@@ -52,8 +52,11 @@ off, valid only on the dev disposable/synthetic profile, rejected by Go for
 other profiles and forced `false` in staging/test/prod. Non-dev authentication
 uses Entra External ID bearer-token validation configured through
 `ENTRA_EXTERNAL_ID_ISSUER`, `ENTRA_API_CLIENT_ID`, `ENTRA_TENANT_ID`,
-`ENTRA_JWKS_URI`, `MCP_RESOURCE_URL` and `INTEGRATION_ALLOWED_SCOPES`; see
-[AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+`ENTRA_JWKS_URI`, `ENTRA_DISCOVERY_URL`, `MCP_RESOURCE_URL`,
+`MCP_AUTHORIZATION_SERVERS`, `INTEGRATION_ALLOWED_SCOPES` and
+`INTEGRATION_ALLOWED_CLIENT_IDS`; see
+[AUTH_IDENTITY.md](AUTH_IDENTITY.md). Changes to these values invalidate the
+functions provisioning cache fingerprint.
 
 See [ADR 0007](adr/0007-deployment-profiles.md) for the profile decision,
 migration and rollback policy.

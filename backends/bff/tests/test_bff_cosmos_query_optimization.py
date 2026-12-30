@@ -16,6 +16,7 @@ from memorywell_bff.models import (
     MemoryCollectionQuery,
     MemoryQueryVisibility,
     parse_calendar_date,
+    parse_calendar_timestamp,
 )
 from memorywell_bff.session import BffSessionService
 from memorywell_bff.store import CosmosEntityStore, InMemoryBffCosmosStore
@@ -678,3 +679,34 @@ async def test_cosmos_historical_date_filter_precedence_and_count_share_conditio
     assert "NOT (IS_DEFINED(c.date)" in count_call
     assert "c.createdAt >= @dateFromIso" in count_call
     assert "c.createdAt <= @dateToIso" in count_call
+
+
+def test_calendar_timestamp_validation_accepts_all_valid_hours_and_rejects_invalid() -> None:
+    assert "2[0-3]" in CALENDAR_TIMESTAMP_PATTERN
+    for value, expected_hour in (
+        ("2026-01-31", 0),
+        ("2026-01-31T00:00:00Z", 0),
+        ("2026-01-31 20:15:30", 20),
+        ("2026-01-31T23:59:59.123Z", 23),
+        ("2026-01-31T20:00:00.123456", 20),
+        ("2024-02-29T22:30:00+02:00", 22),
+        ("2026-01-31T21:00:00-01:30", 21),
+    ):
+        parsed = parse_calendar_timestamp(value)
+        assert parsed is not None, value
+        assert parsed.hour == expected_hour, value
+    for invalid in (
+        "2026-01-31T24:00:00Z",
+        "2026-01-31T25:00:00Z",
+        "2026-01-31T20:60:00Z",
+        "2026-01-31T20:00:60Z",
+        "2026-01-31T20:00:00+24:00",
+        "2026-01-31T20:00:00+02:60",
+        "2026-01-31T20:00:00.+00:00",
+        "2025-02-29T20:00:00Z",
+        "1900-02-29T20:00:00Z",
+        "2026-04-31T20:00:00Z",
+        "2026-1-5T20:00:00Z",
+        "2026-01-31T20:00Z",
+    ):
+        assert parse_calendar_timestamp(invalid) is None, invalid

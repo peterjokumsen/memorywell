@@ -15,8 +15,11 @@ param entraIssuer string = ''
 param entraApiClientId string = ''
 param entraTenantId string = ''
 param entraJwksUri string = ''
+param entraDiscoveryUrl string = ''
 param mcpResourceUrl string = ''
+param mcpAuthorizationServers string = ''
 param integrationAllowedScopes string = ''
+param integrationAllowedClientIds string = ''
 param functionsSubnetId string = ''
 param enableDevSyntheticUsers bool = false
 
@@ -50,8 +53,11 @@ var baseAppSettings = [
   { name: 'ENTRA_API_CLIENT_ID', value: entraApiClientId }
   { name: 'ENTRA_TENANT_ID', value: entraTenantId }
   { name: 'ENTRA_JWKS_URI', value: entraJwksUri }
+  { name: 'ENTRA_DISCOVERY_URL', value: entraDiscoveryUrl }
   { name: 'MCP_RESOURCE_URL', value: mcpResourceUrl }
+  { name: 'MCP_AUTHORIZATION_SERVERS', value: mcpAuthorizationServers }
   { name: 'INTEGRATION_ALLOWED_SCOPES', value: integrationAllowedScopes }
+  { name: 'INTEGRATION_ALLOWED_CLIENT_IDS', value: integrationAllowedClientIds }
   { name: 'CORS_ALLOWED_ORIGINS', value: corsAllowedOrigins }
   { name: 'DEV_SYNTHETIC_USERS_ENABLED', value: devSyntheticEnabled ? 'true' : 'false' }
 ]

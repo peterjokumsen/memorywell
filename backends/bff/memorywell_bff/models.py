@@ -183,9 +183,10 @@ _CALENDAR_DATE_BODY = (
     r")"
 )
 CALENDAR_DATE_PATTERN = rf"^{_CALENDAR_DATE_BODY}$"
+_HOUR_24 = r"(?:[01][0-9]|2[0-3])"
 CALENDAR_TIMESTAMP_PATTERN = (
-    rf"^{_CALENDAR_DATE_BODY}(?:[T ][01][0-9]:[0-5][0-9]:[0-5][0-9]"
-    rf"(?:\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?)?$"
+    rf"^{_CALENDAR_DATE_BODY}(?:[T ]{_HOUR_24}:[0-5][0-9]:[0-5][0-9]"
+    rf"(?:\.[0-9]+)?(?:Z|[+-]{_HOUR_24}:[0-5][0-9])?)?$"
 )
 _CALENDAR_DATE_RE = re.compile(CALENDAR_DATE_PATTERN)
 _CALENDAR_TIMESTAMP_RE = re.compile(CALENDAR_TIMESTAMP_PATTERN)

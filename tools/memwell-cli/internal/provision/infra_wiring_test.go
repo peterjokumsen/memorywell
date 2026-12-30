@@ -67,9 +67,26 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 		}
 	}
 	bff := readInfraFile(t, "modules/bff-function.bicep")
-	for _, expected := range []string{"ENTRA_EXTERNAL_ID_ISSUER", "MCP_RESOURCE_URL", "INTEGRATION_ALLOWED_SCOPES", "DEV_SYNTHETIC_USERS_ENABLED"} {
+	for _, expected := range []string{
+		"ENTRA_EXTERNAL_ID_ISSUER",
+		"ENTRA_DISCOVERY_URL",
+		"MCP_RESOURCE_URL",
+		"MCP_AUTHORIZATION_SERVERS",
+		"INTEGRATION_ALLOWED_SCOPES",
+		"INTEGRATION_ALLOWED_CLIENT_IDS",
+		"DEV_SYNTHETIC_USERS_ENABLED",
+	} {
 		if !strings.Contains(bff, expected) {
 			t.Errorf("bff-function.bicep missing setting %s", expected)
+		}
+	}
+	for _, expected := range []string{
+		"entraDiscoveryUrl",
+		"mcpAuthorizationServers",
+		"integrationAllowedClientIds",
+	} {
+		if !strings.Contains(functions, expected) {
+			t.Errorf("functions.bicep missing module parameter %s", expected)
 		}
 	}
 	for _, forbidden := range []string{"authsettings", "EVENT_GRID", "POSTGRES", "AZURE_OPENAI"} {

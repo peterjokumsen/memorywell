@@ -210,6 +210,61 @@ async def test_grants_are_scoped_revocable_and_reject_privilege_escalation() -> 
     assert len(json.loads(with_revoked.text)["grants"]) == 1
 
 
+async def test_grant_consent_respects_configured_integration_client_allowlist() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    token, verifier = token_fixture("access_as_user")
+    settings = {
+        **PROD,
+        "INTEGRATION_ALLOWED_CLIENT_IDS": "client-allowed,client-other",
+        "ENTRA_EXTERNAL_ID_ISSUER": ISSUER,
+        "ENTRA_API_CLIENT_ID": AUDIENCE,
+    }
+    app = create_bff_application(
+        settings,
+        store=store,
+        authentication=BffAuthentication(verifier=verifier),
+    )
+    headers = {"Authorization": f"Bearer {token()}"}
+    listed = await app.handlers.integration_grants_collection(
+        BffHttpRequest("GET", "https://api.test/api/v1/grants", headers)
+    )
+    assert listed.status_code == 200
+    assert json.loads(listed.text)["availableClients"] == ["client-allowed", "client-other"]
+    denied = await app.handlers.integration_grants_collection(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/grants",
+            headers,
+            json.dumps(
+                {
+                    "chronicleId": "c1",
+                    "scopes": ["memory.read"],
+                    "clientId": "client-not-allowed",
+                }
+            ).encode(),
+        )
+    )
+    assert denied.status_code == 422
+    assert "not allowed" in json.loads(denied.text)["detail"]
+    allowed = await app.handlers.integration_grants_collection(
+        BffHttpRequest(
+            "POST",
+            "https://api.test/api/v1/grants",
+            headers,
+            json.dumps(
+                {
+                    "chronicleId": "c1",
+                    "scopes": ["memory.read"],
+                    "clientId": "client-allowed",
+                }
+            ).encode(),
+        )
+    )
+    assert allowed.status_code == 201
+    assert json.loads(allowed.text)["clientId"] == "client-allowed"
+
+
 async def test_grants_deny_cross_household_observer_and_external_tokens() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store, role="Observer")
