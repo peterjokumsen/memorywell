@@ -152,6 +152,7 @@ _OP_MEMORIES_UPDATE = "memories.update"
 _OP_MEDIA_ATTACH = "media.attach"
 _OP_MEDIA_GET = "media.get"
 _OP_TRANSCRIPT_SUBMIT = "transcript.submit"
+_IDEMPOTENCY_OWNERSHIP_CHANGED = "Idempotent request ownership changed"
 
 
 def _pending_lease_expired(document: dict[str, Any], now: datetime) -> bool:
@@ -828,7 +829,7 @@ class ContributorApiService:
         except Exception:
             return _json_error(500, "Idempotency persistence failed")
         if not completed:
-            return _json_error(409, "Idempotent request ownership changed")
+            return _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED)
         return None
 
     @staticmethod
@@ -1760,7 +1761,7 @@ class ContributorApiService:
         if not await self._idempotency_lease_valid(principal, doc_id, lease):
             return await self._finish_input_error(
                 principal,
-                _json_error(409, "Idempotent request ownership changed"),
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
                 request_id,
                 operation=_OP_MEMORIES_CREATE,
                 resource_type="memory",
@@ -2108,7 +2109,7 @@ class ContributorApiService:
         if not await self._idempotency_lease_valid(principal, doc_id, lease):
             return await self._finish_input_error(
                 principal,
-                _json_error(409, "Idempotent request ownership changed"),
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
                 request_id,
                 operation=_OP_MEMORIES_UPDATE,
                 resource_type="memory",
@@ -2247,7 +2248,7 @@ class ContributorApiService:
         if not await self._idempotency_lease_valid(principal, doc_id, lease):
             return await self._finish_input_error(
                 principal,
-                _json_error(409, "Idempotent request ownership changed"),
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
                 request_id,
                 operation=_OP_MEDIA_ATTACH,
                 resource_type="media",
@@ -2420,7 +2421,7 @@ class ContributorApiService:
         if not await self._idempotency_lease_valid(principal, doc_id, lease):
             return await self._finish_input_error(
                 principal,
-                _json_error(409, "Idempotent request ownership changed"),
+                _json_error(409, _IDEMPOTENCY_OWNERSHIP_CHANGED),
                 request_id,
                 operation=_OP_TRANSCRIPT_SUBMIT,
                 resource_type="transcript",
