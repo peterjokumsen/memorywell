@@ -1103,42 +1103,11 @@ jobs:
           set -euo pipefail
           phase_start_ms="$(date +%s%3N)"
           trap 'phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-          version="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-version)"
-          expected_sha="$(tr -d '[:space:]' < .github/toolchains/sonarscanner-sha256)"
-          root="$HOME/.local/share/memorywell/sonarscanner"
-          home="$root/$version"
-          scanner="$home/bin/sonar-scanner"
-          if [[ -x "$scanner" && "$(cat "$home/.distribution-sha256" 2>/dev/null || true)" != "$expected_sha" ]]; then
-            rm -rf "$home"
-          fi
-          if [[ ! -x "$scanner" ]]; then
-            rm -rf "$home"
-            mkdir -p "$root"
-            tmp_zip="$(mktemp /tmp/sonarscanner.XXXXXX.zip)"
-            tmp_dir="$(mktemp -d /tmp/sonarscanner.XXXXXX)"
-            trap 'rm -rf "$tmp_zip" "$tmp_dir"; phase_end_ms="$(date +%s%3N)"; echo "SONAR_SCANNER_INSTALL_MS=$(( phase_end_ms - phase_start_ms ))" >> "$GITHUB_ENV"' EXIT
-            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
-              -fsSL --retry 3 --retry-delay 2 \
-              "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${version}.zip" \
-              -o "$tmp_zip"
-            actual_sha="$(sha256sum "$tmp_zip" | awk '{ print $1 }')"
-            if [[ "$actual_sha" != "$expected_sha" ]]; then
-              echo "::error::SonarScanner CLI checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
-              exit 1
-            fi
-            unzip -q "$tmp_zip" -d "$tmp_dir"
-            mkdir -p "$home"
-            cp -R "$tmp_dir/sonar-scanner-${version}/." "$home/"
-            printf '%s\n' "$expected_sha" > "$home/.distribution-sha256"
-            test -x "$scanner"
-          fi
-          test -x "$scanner"
-          mkdir -p "$HOME/.local/bin"
-          ln -sf "$scanner" "$HOME/.local/bin/sonar-scanner"
-          printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          echo "SONAR_SCANNER_VERSION=${version}" >> "$GITHUB_ENV"
-          sonar-scanner --version
+          ./tools/shims/ci sonar-tool install \
+            --cache-root "$HOME/.local/share/memorywell/sonarscanner" \
+            --github-output "$GITHUB_OUTPUT" \
+            --github-env "$GITHUB_ENV" \
+            --github-path "$GITHUB_PATH"
 
       - name: Authenticate to SonarCloud (secretless)
         id: auth

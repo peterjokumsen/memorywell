@@ -1045,7 +1045,7 @@ class WorkflowContractTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("uv run --project .. --frozen --all-packages --group dev --no-build func start --port 7071", playwright_config)
         self.assertIn("FUNCTIONS_WORKER_RUNTIME: 'python'", playwright_config)
-        self.assertIn("sonar-scanner --version", ci_text)
+        self.assertIn("./tools/shims/ci sonar-tool install", ci_text)
         self.assertNotIn("azure-cli", action_text)
         self.assertNotIn("setup-workspace", action_text)
 
@@ -1608,7 +1608,7 @@ class WorkflowContractTests(unittest.TestCase):
         )
         for required_command in [
             'sonar-scanner "${SCAN_ARGS[@]}"',
-            "sonar-scanner --version",
+            "./tools/shims/ci sonar-tool install",
             "./tools/shims/ci_verify-sonar-gate",
             "sonar.qualitygate.wait=true",
             'test -s "$METADATA_FILE"',
@@ -1933,7 +1933,7 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn(f"- name: {source_step}", scan)
         for required_command in [
             'sonar-scanner "${SCAN_ARGS[@]}"',
-            "sha256sum",
+            "./tools/shims/ci sonar-tool install",
             "actions/setup-java",
             "./tools/shims/ci_verify-sonar-gate",
             "sonar.qualitygate.wait=true",

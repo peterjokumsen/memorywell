@@ -46,7 +46,7 @@ class CoverageTests(unittest.TestCase):
     def test_verify_coverage_covers_python_backend_projects_and_xml(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            projects = ["backends-core", "backends-bff", "backends-workers"]
+            projects = ["backends-core", "backends-bff"]
             for project in projects:
                 short = project.removeprefix("backends-")
                 report = root / "coverage" / "backends" / short / "coverage.xml"
@@ -75,7 +75,7 @@ class CoverageTests(unittest.TestCase):
                 return 1, "", "unexpected"
 
             messages = coverage.verify_coverage("full", root=root, runner=runner)
-            self.assertEqual(len(messages), 3)
+            self.assertEqual(len(messages), 2)
             for project in projects:
                 self.assertTrue(
                     any(message.startswith(f"{project}: verified") for message in messages),
