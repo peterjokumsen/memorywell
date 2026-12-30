@@ -81,12 +81,12 @@ staging environments, 250 MB app limit and preconfigured SWA authentication
 providers. It does **not** support custom authentication registrations, custom
 role functions, private endpoints, linked Bring-Your-Own Functions (Standard
 required) or managed service identities, and has no SLA. The SWA module
-therefore omits the `identity` block entirely for Free (Azure rejects any
-identity block for Free SKU, even `type: 'None'`) and preserves prior
-`SystemAssigned` behavior only for Standard; none of the browser-OIDC/direct-API
-flows need an SWA identity. Existing legacy Standard SWAs with a managed
-identity must have the identity removed or be recreated with owner approval
-before changing to Free.
+therefore evaluates `identity` to `null` for Free so ARM omits the property
+(Azure rejects any identity block for Free SKU, even `type: 'None'`) and
+preserves prior `SystemAssigned` behavior only for Standard; none of the
+browser-OIDC/direct-API flows need an SWA identity. Existing legacy Standard
+SWAs with a managed identity must have the identity removed or be recreated
+with owner approval before changing to Free.
 
 The target architecture does not use SWA authentication, SWA roles, SWA linked
 Functions or SWA private endpoints:

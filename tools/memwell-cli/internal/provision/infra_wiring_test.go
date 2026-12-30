@@ -64,16 +64,9 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 	if strings.Contains(swa, "'None'") {
 		t.Errorf("swa.bicep must not set identity type None on SWA Free; Azure rejects the identity block even when type is None")
 	}
-	freeStart := strings.Index(swa, "resource swaFree 'Microsoft.Web/staticSites")
-	standardStart := strings.Index(swa, "resource swaStandard 'Microsoft.Web/staticSites")
-	if freeStart < 0 || standardStart <= freeStart {
-		t.Fatalf("swa.bicep must declare separate Free and Standard SWA resources")
-	}
-	if strings.Contains(swa[freeStart:standardStart], "identity") {
-		t.Errorf("SWA Free resource must omit the identity block entirely")
-	}
-	if !strings.Contains(swa[standardStart:], "type: 'SystemAssigned'") {
-		t.Errorf("Standard SWA resource must preserve SystemAssigned identity")
+	if !strings.Contains(swa, "identity: sku == 'Free'") || !strings.Contains(swa, "? null") ||
+		!strings.Contains(swa, "type: 'SystemAssigned'") {
+		t.Errorf("swa.bicep must evaluate identity to null for SWA Free while preserving Standard SystemAssigned behavior")
 	}
 	for _, expected := range []string{"param swaSku string = 'Free'", "sku: swaSku", "output webAppSku string = swa.outputs.sku"} {
 		if !strings.Contains(functions, expected) {

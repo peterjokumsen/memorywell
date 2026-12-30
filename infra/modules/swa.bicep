@@ -5,36 +5,24 @@ param name string
 param location string
 param tags object = {}
 
-var isFree = sku == 'Free'
-
-// SWA Free rejects any identity block, including type None, so keep separate
-// Free and Standard declarations and attach SystemAssigned only to Standard.
-resource swaFree 'Microsoft.Web/staticSites@2023-12-01' = if (isFree) {
+resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
   name: name
   location: location
   sku: {
     name: sku
     tier: sku
   }
+  // SWA Free rejects any identity block, including type None. Evaluating
+  // identity to null makes ARM omit the property for Free while Standard keeps
+  // SystemAssigned.
+  identity: sku == 'Free'
+    ? null
+    : {
+        type: 'SystemAssigned'
+      }
   tags: tags
   properties: {}
 }
 
-resource swaStandard 'Microsoft.Web/staticSites@2023-12-01' = if (!isFree) {
-  name: name
-  location: location
-  sku: {
-    name: sku
-    tier: sku
-  }
-  identity: {
-    type: 'SystemAssigned'
-  }
-  tags: tags
-  properties: {}
-}
-
-output appUrl string = isFree
-  ? 'https://${swaFree!.properties.defaultHostname}'
-  : 'https://${swaStandard!.properties.defaultHostname}'
-output sku string = isFree ? swaFree!.sku.name : swaStandard!.sku.name
+output appUrl string = 'https://${swa.properties.defaultHostname}'
+output sku string = swa.sku.name
