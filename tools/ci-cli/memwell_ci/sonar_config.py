@@ -15,7 +15,7 @@ SCANNER_DISTRIBUTION_BASE = (
 )
 DEFAULT_SCANNER_CACHE = Path.home() / ".local" / "share" / "memorywell" / "sonarscanner"
 MAX_COVERAGE_PATTERNS = 50
-SCANNER_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
+SCANNER_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 REPORT_SUFFIXES = ("reportPaths", "reportsPaths")

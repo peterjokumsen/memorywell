@@ -9,7 +9,6 @@ import shutil
 import subprocess
 import tempfile
 import time
-import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -109,10 +108,11 @@ def scanner_evidence(env: Mapping[str, str]) -> dict[str, Any]:
 def is_compatible_nodejs_version(version: str) -> bool:
     """Return whether a Node version is supported for Sonar JS/TS/CSS analysis."""
     raw = str(version or "").strip().lstrip("v")
-    match = re.fullmatch(r"([0-9]+)\.([0-9]+)(?:\.[0-9]+)?.*", raw)
-    if not match:
+    core = raw.split("-", 1)[0].split("+", 1)[0]
+    parts = core.split(".")
+    if len(parts) not in {2, 3} or not all(part.isdigit() for part in parts):
         return False
-    major, minor = int(match.group(1)), int(match.group(2))
+    major, minor = int(parts[0]), int(parts[1])
     return major == 24 or (major == 22 and minor >= 12)
 
 
@@ -219,7 +219,7 @@ def _default_downloader(url: str, destination: Path) -> None:
         try:
             _download_once(url, destination)
             return
-        except (OSError, urllib.error.URLError, TimeoutError) as error:
+        except OSError as error:
             last_error = error
             if attempt < DOWNLOAD_ATTEMPTS:
                 time.sleep(attempt)
@@ -435,6 +435,6 @@ def _cmd_install(args: Any) -> int:
             )
         print(output.strip())
         return 0
-    except (OSError, SonarConfigError, ScannerToolError, subprocess.SubprocessError) as error:
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"::error::{sanitize_text(str(error), 500)}", flush=True)
         return 1

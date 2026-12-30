@@ -22,7 +22,7 @@ COVERAGE_UNAVAILABLE = "unavailable"
 MAX_REPORT_BYTES = 64 * 1024 * 1024
 MAX_REPORTS = 500
 GO_MODE_RE = re.compile(r"^mode: (set|count|atomic)$")
-GO_RECORD_RE = re.compile(r"^.+:[0-9]+\.[0-9]+,[0-9]+\.[0-9]+ [0-9]+ [0-9]+$")
+GO_RECORD_RE = re.compile(r"^.+:\d+\.\d+,\d+\.\d+ \d+ \d+$")
 
 
 @dataclasses.dataclass(frozen=True)
