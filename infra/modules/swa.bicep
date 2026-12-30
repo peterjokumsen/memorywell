@@ -5,26 +5,18 @@ param name string
 param location string
 param tags object = {}
 
-// SWA Free rejects any identity block, including type None. Evaluating
-// identity to null makes ARM omit the property for Free while Standard keeps
-// SystemAssigned.
-var identity = sku == 'Free'
-  ? null
-  : {
-      type: 'SystemAssigned'
-    }
-
-resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
-  name: name
-  location: location
-  sku: {
-    name: sku
-    tier: sku
+// The pinned AVM module omits identity when managedIdentities is unset, which
+// is required for SWA Free (Azure rejects any identity block, even type None).
+module staticSite 'br:mcr.microsoft.com/bicep/avm/res/web/static-site:0.9.6' = {
+  name: 'swa-${name}'
+  params: {
+    name: name
+    location: location
+    sku: sku
+    tags: tags
+    enableTelemetry: false
   }
-  identity: identity
-  tags: tags
-  properties: {}
 }
 
-output appUrl string = 'https://${swa.properties.defaultHostname}'
-output sku string = swa.sku.name
+output appUrl string = 'https://${staticSite.outputs.defaultHostname}'
+output sku string = sku
