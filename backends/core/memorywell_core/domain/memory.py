@@ -29,6 +29,7 @@ class MemoryWriteRequest:
     is_private: bool = False
     tags: tuple[str, ...] = ()
     source: str = "manual"
+    idempotency_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class MemoryWriteService:
             source=request.source,
             created_at=now,
             updated_at=now,
+            idempotency_digest=request.idempotency_digest,
         )
 
     async def _apply_alias_if_requested(

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.media import (
@@ -163,6 +166,8 @@ class BffUploadService:
         principal: AuthenticatedPrincipal | None,
         content_type: str | None,
         body: bytes,
+        *,
+        idempotency_digest: str | None = None,
     ) -> BffResult:
         if principal is None:
             return _json_error(401, "Unauthorized")
@@ -170,9 +175,7 @@ class BffUploadService:
         if parsed.too_large:
             return _json_error(413, "Upload exceeds maximum size")
         form = parsed.form
-        if form is None:
-            return _json_error(422, "file is required")
-        if form.file is None:
+        if form is None or form.file is None:
             return _json_error(422, "file is required")
         chronicle_id = _clean(form.fields.get("chronicle_id"))
         household_id = _clean(form.fields.get("household_id"))
@@ -182,12 +185,48 @@ class BffUploadService:
         if self._media_storage is None:
             return _json_error(503, "Media storage is not configured")
         memory_id = _clean(form.fields.get("memory_id")) or str(uuid.uuid4())
-        file = form.file
         target_error = await self._authorize_target_memory(
             principal, memory_id, chronicle_id, household_id
         )
         if target_error is not None:
             return target_error
+        content_hash = hashlib.sha256(form.file.data).hexdigest()
+        guard = getattr(self._media_storage, "upload_scope", None)
+        if callable(guard):
+            scope = cast(Callable[[str, str], AbstractAsyncContextManager[None]], guard)
+            async with scope(memory_id, content_hash):
+                return await self._store_and_finish(
+                    form.file,
+                    form.fields,
+                    principal,
+                    memory_id,
+                    chronicle_id,
+                    household_id,
+                    decision,
+                    idempotency_digest,
+                )
+        return await self._store_and_finish(
+            form.file,
+            form.fields,
+            principal,
+            memory_id,
+            chronicle_id,
+            household_id,
+            decision,
+            idempotency_digest,
+        )
+
+    async def _store_and_finish(
+        self,
+        file: BffUploadFile,
+        fields: dict[str, str],
+        principal: AuthenticatedPrincipal,
+        memory_id: str,
+        chronicle_id: str | None,
+        household_id: str | None,
+        decision: dict[str, Any],
+        idempotency_digest: str | None,
+    ) -> BffResult:
         try:
             stored = await self._store_media(
                 memory_id,
@@ -195,14 +234,22 @@ class BffUploadService:
                 chronicle_id,
                 household_id,
                 decision,
-                form.fields,
+                fields,
             )
         except MediaTooLargeError:
             return _json_error(413, "Upload exceeds maximum size")
         except MediaValidationError as error:
             return _json_error(422, str(error))
+        except Exception:
+            return _json_error(500, "Media storage failed")
         return await self._finish_upload(
-            stored, principal, memory_id, chronicle_id, household_id, decision
+            stored,
+            principal,
+            memory_id,
+            chronicle_id,
+            household_id,
+            decision,
+            idempotency_digest,
         )
 
     async def _authorize_target_memory(
@@ -234,20 +281,52 @@ class BffUploadService:
         chronicle_id: str | None,
         household_id: str | None,
         decision: dict[str, Any],
+        idempotency_digest: str | None = None,
     ) -> BffResult:
+        _ = decision
         link_error = await self._link_memory_or_error(
-            stored, principal, memory_id, chronicle_id, household_id
+            stored,
+            principal,
+            memory_id,
+            chronicle_id,
+            household_id,
+            idempotency_digest,
         )
         if link_error is not None:
-            await self._discard_stored(stored)
+            await self._discard_stored(stored, memory_id, chronicle_id)
             return link_error
         return _json_result(200, self._response_payload(stored, status="stored"))
 
-    async def _discard_stored(self, stored: StoredMedia) -> None:
+    async def _stored_media_referenced(
+        self,
+        stored: StoredMedia,
+        memory_id: str | None,
+        chronicle_id: str | None,
+    ) -> bool:
+        if self._store is None or not getattr(self._store, "is_configured", False):
+            return False
+        if not memory_id or not chronicle_id:
+            return False
+        memory = await self._store.find_async("memories", memory_id, chronicle_id)
+        return isinstance(memory, Mapping) and _memory_references_media(memory, stored)
+
+    async def _discard_stored(
+        self,
+        stored: StoredMedia,
+        memory_id: str | None = None,
+        chronicle_id: str | None = None,
+    ) -> None:
         if self._media_storage is None:
             return
+        if await self._stored_media_referenced(stored, memory_id, chronicle_id):
+            return
         try:
-            await self._media_storage.delete_stored_media_async(stored)
+            deleter = getattr(self._media_storage, "delete_created_media_async", None)
+            if callable(deleter):
+                delete_created = cast(Callable[[StoredMedia], Awaitable[Any]], deleter)
+                await delete_created(stored)
+            else:
+                await self._media_storage.delete_stored_media_async(stored)
         except Exception:
             return
 
@@ -325,10 +404,16 @@ class BffUploadService:
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
+        idempotency_digest: str | None = None,
     ) -> BffResult | None:
         try:
             linked = await self._link_memory(
-                stored, principal, memory_id, chronicle_id, household_id
+                stored,
+                principal,
+                memory_id,
+                chronicle_id,
+                household_id,
+                idempotency_digest,
             )
         except PermissionError:
             return _json_error(403, "Forbidden")
@@ -345,6 +430,7 @@ class BffUploadService:
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
+        idempotency_digest: str | None = None,
     ) -> bool:
         if self._store is None or not getattr(self._store, "is_configured", False):
             return True
@@ -372,6 +458,7 @@ class BffUploadService:
                 media_document,
                 memory_id,
                 household_id,
+                idempotency_digest,
             )
             candidate.pop("_etag", None)
             replaced = await self._store.replace_if_version_async(
@@ -390,8 +477,11 @@ class BffUploadService:
         media_document: dict[str, Any],
         memory_id: str,
         household_id: str | None,
+        idempotency_digest: str | None = None,
     ) -> dict[str, Any]:
         updated = dict(memory)
+        if idempotency_digest:
+            updated["idempotencyDigest"] = idempotency_digest
         if stored.descriptor.kind is MediaKind.PHOTO:
             updated["photoMedia"] = media_document
             updated["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
@@ -440,6 +530,24 @@ class BffUploadService:
         if stored.derived_blobs:
             payload["derived"] = dict(stored.derived_blobs)
         return payload
+
+
+def _memory_references_media(memory: Mapping[str, Any], stored: StoredMedia) -> bool:
+    content_hash = stored.descriptor.content_hash
+    blob_names = {
+        stored.descriptor.blob_name,
+        *stored.derived_blobs.values(),
+    }
+    for field in ("photoMedia", "audioMedia"):
+        media = memory.get(field)
+        if not isinstance(media, Mapping):
+            continue
+        if media.get("contentHash") == content_hash:
+            return True
+        blob_name = media.get("blobName")
+        if isinstance(blob_name, str) and blob_name in blob_names:
+            return True
+    return False
 
 
 async def _sleep(delay: float) -> None:

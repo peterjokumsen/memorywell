@@ -194,6 +194,18 @@ def memory_timestamp(document: Mapping[str, Any]) -> datetime:
     return datetime.min.replace(tzinfo=UTC)
 
 
+def memory_effective_date(document: Mapping[str, Any]) -> datetime | None:
+    raw_date = read_string(document, "date")
+    if raw_date and raw_date.strip():
+        parsed = parse_memory_filter_time(raw_date)
+        if parsed is not None:
+            return parsed
+    raw_created = read_string(document, "createdAt")
+    if raw_created and raw_created.strip():
+        return parse_memory_filter_time(raw_created)
+    return None
+
+
 def memory_is_private(document: Mapping[str, Any]) -> bool:
     value = document.get("isPrivate")
     return value if isinstance(value, bool) else False

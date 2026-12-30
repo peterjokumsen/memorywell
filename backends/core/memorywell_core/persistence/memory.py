@@ -110,6 +110,7 @@ class MemoryDocument:
     audio_url: str | None = None
     audio_media: dict[str, Any] | None = None
     has_audio: bool = False
+    idempotency_digest: str | None = None
 
     @property
     def content(self) -> str:
@@ -144,6 +145,7 @@ class MemoryDocument:
             "audioUrl": self.audio_url,
             "audioMedia": copy.deepcopy(self.audio_media),
             "hasAudio": self.has_audio,
+            **({"idempotencyDigest": self.idempotency_digest} if self.idempotency_digest else {}),
         }
 
     @classmethod
@@ -178,6 +180,7 @@ class MemoryDocument:
             audio_url=_optional_string(document.get("audioUrl")),
             audio_media=_optional_mapping(document.get("audioMedia")),
             has_audio=_boolean(document.get("hasAudio")),
+            idempotency_digest=_optional_string(document.get("idempotencyDigest")),
         )
 
 
@@ -210,6 +213,7 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         audio_url=memory.audio_url,
         audio_media=copy.deepcopy(memory.audio_media),
         has_audio=memory.has_audio,
+        idempotency_digest=memory.idempotency_digest,
     )
 
 

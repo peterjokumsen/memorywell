@@ -29,9 +29,9 @@ from .models import (
     BffVersionedDocument,
     MemoryCollectionQuery,
     is_deleted,
+    memory_effective_date,
     memory_timestamp,
     memory_visible_to_role,
-    parse_memory_filter_time,
     read_string,
 )
 
@@ -839,9 +839,9 @@ def _in_memory_tags(document: Mapping[str, Any]) -> set[str]:
 def _in_memory_date_matches(document: Mapping[str, Any], date_from: Any, date_to: Any) -> bool:
     if date_from is None and date_to is None:
         return True
-    document_time = parse_memory_filter_time(read_string(document, "date") or "")
+    document_time = memory_effective_date(document)
     if document_time is None:
-        document_time = memory_timestamp(document)
+        return False
     return not (
         (date_from is not None and document_time < date_from)
         or (date_to is not None and document_time > date_to)
@@ -853,6 +853,16 @@ def _in_memory_search_matches(document: Mapping[str, Any], query: MemoryCollecti
         return False
     return _in_memory_text_matches(document, query.search_text) and _in_memory_date_matches(
         document, query.date_from, query.date_to
+    )
+
+
+def _cosmos_date_shape(field: str) -> str:
+    return (
+        f"(IS_DEFINED({field}) AND IS_STRING({field}) AND LENGTH({field}) >= 10 "
+        f"AND SUBSTRING({field}, 4, 1) = '-' AND SUBSTRING({field}, 7, 1) = '-' "
+        f"AND SUBSTRING({field}, 0, 4) >= '0001' AND SUBSTRING({field}, 0, 4) <= '9999' "
+        f"AND SUBSTRING({field}, 5, 2) >= '01' AND SUBSTRING({field}, 5, 2) <= '12' "
+        f"AND SUBSTRING({field}, 8, 2) >= '01' AND SUBSTRING({field}, 8, 2) <= '31')"
     )
 
 
@@ -871,20 +881,26 @@ def _memory_search_conditions(
     if query.tag_filter:
         conditions.append("EXISTS(SELECT VALUE t FROM t IN c.tags WHERE LOWER(t) = @tagFilter)")
         parameters.append({"name": "@tagFilter", "value": query.tag_filter.casefold()})
-    if query.date_from is not None:
+    has_date_bounds = query.date_from is not None or query.date_to is not None
+    if has_date_bounds:
+        valid_date = _cosmos_date_shape("c.date")
+        valid_created = _cosmos_date_shape("c.createdAt")
+        date_clause: list[str] = []
+        created_clause: list[str] = []
+        if query.date_from is not None:
+            date_clause.append("c.date >= @dateFrom")
+            created_clause.append("c.createdAt >= @dateFromIso")
+            parameters.append({"name": "@dateFrom", "value": query.date_from.strftime("%Y-%m-%d")})
+            parameters.append({"name": "@dateFromIso", "value": iso(query.date_from)})
+        if query.date_to is not None:
+            date_clause.append("c.date <= @dateTo")
+            created_clause.append("c.createdAt <= @dateToIso")
+            parameters.append({"name": "@dateTo", "value": query.date_to.strftime("%Y-%m-%d")})
+            parameters.append({"name": "@dateToIso", "value": iso(query.date_to)})
         conditions.append(
-            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date >= @dateFrom) OR "
-            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt >= @dateFromIso))"
+            f"(({valid_date} AND {' AND '.join(date_clause)}) OR "
+            f"((NOT {valid_date}) AND {valid_created} AND {' AND '.join(created_clause)}))"
         )
-        parameters.append({"name": "@dateFrom", "value": query.date_from.strftime("%Y-%m-%d")})
-        parameters.append({"name": "@dateFromIso", "value": iso(query.date_from)})
-    if query.date_to is not None:
-        conditions.append(
-            "((IS_DEFINED(c.date) AND IS_STRING(c.date) AND c.date <= @dateTo) OR "
-            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) AND c.createdAt <= @dateToIso))"
-        )
-        parameters.append({"name": "@dateTo", "value": query.date_to.strftime("%Y-%m-%d")})
-        parameters.append({"name": "@dateToIso", "value": iso(query.date_to)})
 
 
 def _memory_query_parts(

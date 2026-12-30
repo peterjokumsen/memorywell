@@ -6,10 +6,11 @@ import asyncio
 import hashlib
 import io
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Protocol
+from typing import Any, Protocol
 
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 from azure.identity import DefaultAzureCredential, ManagedIdentityCredential
@@ -73,6 +74,7 @@ class MediaDescriptor:
 class StoredMedia:
     descriptor: MediaDescriptor
     derived_blobs: Mapping[str, str] = field(default_factory=dict)
+    created_blobs: tuple[tuple[str, str], ...] = ()
 
 
 def _normalize_content_type(content_type: str) -> str:
@@ -198,7 +200,7 @@ class IMediaBlobStore(Protocol):
         content_type: str,
         metadata: Mapping[str, str] | None = None,
         overwrite: bool = False,
-    ) -> None: ...
+    ) -> bool | None: ...
 
     async def get_blob_async(self, container: str, blob_name: str) -> bytes | None: ...
 
@@ -217,12 +219,13 @@ class InMemoryMediaBlobStore:
         content_type: str,
         metadata: Mapping[str, str] | None = None,
         overwrite: bool = False,
-    ) -> None:
+    ) -> bool:
         await asyncio.sleep(0)
         key = (container, blob_name)
         if key in self._blobs and not overwrite:
-            return
+            return False
         self._blobs[key] = (bytes(data), content_type, dict(metadata or {}))
+        return True
 
     async def get_blob_async(self, container: str, blob_name: str) -> bytes | None:
         await asyncio.sleep(0)
@@ -327,7 +330,7 @@ class AzureBlobMediaStore:
         content_type: str,
         metadata: Mapping[str, str] | None,
         overwrite: bool,
-    ) -> None:
+    ) -> bool:
         blob = self._client.get_blob_client(container=container, blob=blob_name)
         try:
             blob.upload_blob(
@@ -339,6 +342,8 @@ class AzureBlobMediaStore:
         except ResourceExistsError:
             if overwrite:
                 raise
+            return False
+        return True
 
     async def upload_blob_async(
         self,
@@ -348,8 +353,8 @@ class AzureBlobMediaStore:
         content_type: str,
         metadata: Mapping[str, str] | None = None,
         overwrite: bool = False,
-    ) -> None:
-        await asyncio.to_thread(
+    ) -> bool:
+        return await asyncio.to_thread(
             self._upload_sync, container, blob_name, data, content_type, metadata, overwrite
         )
 
@@ -383,9 +388,115 @@ def create_media_blob_store(
     return AzureBlobMediaStore(client)
 
 
+class _UploadLockState:
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.owner: object | None = None
+        self.depth = 0
+
+
+class _KeyedUploadLocks:
+    def __init__(self) -> None:
+        self._states: dict[tuple[str, str], _UploadLockState] = {}
+
+    @asynccontextmanager
+    async def hold(self, memory_id: str, content_hash: str) -> AsyncIterator[None]:
+        state = self._states.setdefault((memory_id, content_hash), _UploadLockState())
+        task = asyncio.current_task()
+        if state.owner is task:
+            state.depth += 1
+        else:
+            await state.lock.acquire()
+            state.owner = task
+            state.depth = 1
+        try:
+            yield
+        finally:
+            state.depth -= 1
+            if state.depth == 0:
+                state.owner = None
+                state.lock.release()
+
+
+_GLOBAL_UPLOAD_LOCKS = _KeyedUploadLocks()
+
+
 class MediaStorageService:
     def __init__(self, blobs: IMediaBlobStore) -> None:
         self._blobs = blobs
+        self._lock_namespace = str(id(blobs))
+
+    def upload_scope(self, memory_id: str, content_hash: str) -> Any:
+        return _GLOBAL_UPLOAD_LOCKS.hold(f"{self._lock_namespace}:{memory_id}", content_hash)
+
+    async def _upload_owned(
+        self,
+        container: str,
+        blob_name: str,
+        data: bytes,
+        content_type: str,
+        metadata: Mapping[str, str],
+        created: list[tuple[str, str]],
+    ) -> None:
+        existed = await self._blobs.get_blob_async(container, blob_name) is not None
+        owned = await self._blobs.upload_blob_async(
+            container,
+            blob_name,
+            data,
+            content_type,
+            metadata,
+            overwrite=False,
+        )
+        if owned is True or (owned is None and not existed):
+            created.append((container, blob_name))
+
+    async def _cleanup_created(self, created: list[tuple[str, str]]) -> None:
+        for container, blob_name in reversed(created):
+            try:
+                await self.delete_media_async(container, blob_name)
+            except Exception:
+                continue
+
+    async def _store_locked_media(
+        self,
+        descriptor: MediaDescriptor,
+        data: bytes,
+        blob_metadata: Mapping[str, str],
+        created: list[tuple[str, str]],
+    ) -> StoredMedia:
+        derivative_payloads = (
+            generate_photo_derivatives(data) if descriptor.kind is MediaKind.PHOTO else {}
+        )
+        await self._upload_owned(
+            descriptor.container,
+            descriptor.blob_name,
+            data,
+            descriptor.content_type,
+            blob_metadata,
+            created,
+        )
+        derived: dict[str, str] = {}
+        for variant, payload in derivative_payloads.items():
+            blob_name = f"{descriptor.memory_id}/{descriptor.content_hash}/{variant}.jpg"
+            await self._upload_owned(
+                DERIVED_CONTAINER,
+                blob_name,
+                payload,
+                "image/jpeg",
+                {
+                    **blob_metadata,
+                    "memoryid": descriptor.memory_id,
+                    "contenthash": descriptor.content_hash,
+                    "variant": variant,
+                },
+                created,
+            )
+            derived[variant] = blob_name
+        return StoredMedia(
+            descriptor=descriptor,
+            derived_blobs=derived,
+            created_blobs=tuple(created),
+        )
 
     async def store_media_async(
         self,
@@ -404,33 +515,13 @@ class MediaStorageService:
             "originalfilename": descriptor.original_filename,
             **{str(key): str(value) for key, value in (metadata or {}).items()},
         }
-        await self._blobs.upload_blob_async(
-            descriptor.container,
-            descriptor.blob_name,
-            data,
-            descriptor.content_type,
-            blob_metadata,
-            overwrite=False,
-        )
-        derived: dict[str, str] = {}
-        if descriptor.kind is MediaKind.PHOTO:
-            for variant, payload in generate_photo_derivatives(data).items():
-                blob_name = f"{descriptor.memory_id}/{descriptor.content_hash}/{variant}.jpg"
-                await self._blobs.upload_blob_async(
-                    DERIVED_CONTAINER,
-                    blob_name,
-                    payload,
-                    "image/jpeg",
-                    {
-                        **blob_metadata,
-                        "memoryid": descriptor.memory_id,
-                        "contenthash": descriptor.content_hash,
-                        "variant": variant,
-                    },
-                    overwrite=False,
-                )
-                derived[variant] = blob_name
-        return StoredMedia(descriptor=descriptor, derived_blobs=derived)
+        created: list[tuple[str, str]] = []
+        async with self.upload_scope(descriptor.memory_id, descriptor.content_hash):
+            try:
+                return await self._store_locked_media(descriptor, data, blob_metadata, created)
+            except BaseException:
+                await self._cleanup_created(created)
+                raise
 
     async def read_media_async(self, container: str, blob_name: str) -> bytes | None:
         return await self._blobs.get_blob_async(container, blob_name)
@@ -438,8 +529,20 @@ class MediaStorageService:
     async def delete_media_async(self, container: str, blob_name: str) -> None:
         await self._blobs.delete_blob_async(container, blob_name)
 
+    async def _delete_blobs(self, blobs: list[tuple[str, str]]) -> None:
+        for container, blob_name in blobs:
+            await self.delete_media_async(container, blob_name)
+
+    async def delete_created_media_async(self, stored: StoredMedia) -> None:
+        descriptor = stored.descriptor
+        async with self.upload_scope(descriptor.memory_id, descriptor.content_hash):
+            await self._delete_blobs(list(stored.created_blobs))
+
     async def delete_stored_media_async(self, stored: StoredMedia) -> None:
         descriptor = stored.descriptor
-        await self.delete_media_async(descriptor.container, descriptor.blob_name)
-        for blob_name in stored.derived_blobs.values():
-            await self.delete_media_async(DERIVED_CONTAINER, blob_name)
+        all_blobs = [
+            (descriptor.container, descriptor.blob_name),
+            *((DERIVED_CONTAINER, blob_name) for blob_name in stored.derived_blobs.values()),
+        ]
+        async with self.upload_scope(descriptor.memory_id, descriptor.content_hash):
+            await self._delete_blobs(all_blobs)
