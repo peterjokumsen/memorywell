@@ -746,3 +746,159 @@ func TestLegacyUntaggedMemoryWellSpaRequiresVerifiedAPIBindingForAdoption(t *tes
 		}
 	})
 }
+
+func TestLegacyUntaggedOperatorAdoptionRequiresVerifiedProvenance(t *testing.T) {
+	h := newHarness(t)
+	h.env["ENTRA_TENANT_DOMAIN"] = "memorywelldev"
+	apiClientID, _ := h.existingDevAPIApp()
+	h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+	h.entra.addGraphServicePrincipal()
+	opts := h.options(CommandBootstrap, func(o *Options) {
+		o.Authorize = true
+		o.AdminConsent = true
+		o.WebOrigin = "https://web.example/"
+		o.Sleep = func(time.Duration) {}
+	})
+	pemBytes, certificate, _, err := generateOperatorCertificate(opts.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificatePath := filepath.Join(filepath.Dir(h.cfg.OutputsPath()), operatorCertificateName)
+	if err := os.MkdirAll(filepath.Dir(certificatePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(certificatePath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.entra.addApp(map[string]any{
+		"displayName":    "memorywell-dev-operator",
+		"appId":          "legacy-operator-client",
+		"signInAudience": defaultAudience,
+		"keyCredentials": []any{map[string]any{
+			"displayName":         "memorywell identity operator",
+			"key":                 base64.StdEncoding.EncodeToString(certificate.Raw),
+			"customKeyIdentifier": base64.StdEncoding.EncodeToString(certificateThumbprint(certificate)),
+		}},
+	})
+	h.az.tokenScopes = []string{"Application.ReadWrite.All", "AppRoleAssignment.ReadWrite.All"}
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, h.out.String())
+	}
+	if !strings.Contains(h.out.String(), "Adopting verified legacy untagged MemoryWell identity operator") {
+		t.Fatalf("legacy operator adoption not reported:\n%s", h.out.String())
+	}
+	apps := h.entra.appByDisplayName("memorywell-dev-operator")
+	if len(apps) != 1 || !ownershipTagsMatch(toStringSlice(apps[0]["tags"].([]any)), opts, appRoleOperator) {
+		t.Fatalf("adopted operator app = %#v", apps)
+	}
+}
+
+func TestOperatorTokenProvisioningAndRotationErrorBranches(t *testing.T) {
+	t.Run("rotate without configured operator fails closed", func(t *testing.T) {
+		h := newHarness(t)
+		opts := h.options(CommandBootstrap, func(o *Options) {
+			o.Authorize = true
+			o.AdminConsent = true
+			o.RotateOperatorCertificate = true
+		})
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(h.out.String(), "no identity operator application is configured") {
+			t.Fatalf("output = %s", h.out.String())
+		}
+		if h.entra.mutationCount() != 0 {
+			t.Fatalf("unexpected mutations: %d", h.entra.mutationCount())
+		}
+	})
+	t.Run("CLI token missing operator provisioning permission", func(t *testing.T) {
+		h := newHarness(t)
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+		h.az.tokenScopes = []string{"Application.Read.All"}
+		opts := h.options(CommandBootstrap, func(o *Options) {
+			o.Authorize = true
+			o.AdminConsent = true
+		})
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1", code)
+		}
+		if !strings.Contains(h.out.String(), "Azure CLI token cannot provision") {
+			t.Fatalf("output = %s", h.out.String())
+		}
+		if h.entra.mutationCount() != 0 {
+			t.Fatalf("unexpected mutations: %d", h.entra.mutationCount())
+		}
+	})
+}
+
+func TestUserFlowSelectionAndDryRunReconciliationBranches(t *testing.T) {
+	t.Run("recorded user flow missing fails closed", func(t *testing.T) {
+		h := newHarness(t)
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+		outputs := &config.Outputs{Identity: map[string]any{
+			"environment": "dev", "baseName": "memwell", "subscriptionId": "sub-1",
+			"tenantId": testTenant, "apiClientId": apiClientID,
+			"userFlowId": "missing-flow",
+		}}
+		if err := outputs.Save(h.cfg.OutputsPath()); err != nil {
+			t.Fatal(err)
+		}
+		opts := h.options(CommandBootstrap, func(o *Options) {
+			o.Authorize = true
+			o.AdminConsent = true
+			o.WebOrigin = "https://web.example/"
+		})
+		if code := Run(context.Background(), opts); code != 1 {
+			t.Fatalf("code = %d, want 1\n%s", code, h.out.String())
+		}
+		if !strings.Contains(h.out.String(), "refusing to create a replacement") {
+			t.Fatalf("output = %s", h.out.String())
+		}
+	})
+
+	t.Run("dry run reconciles drifting flow without mutation", func(t *testing.T) {
+		h := newHarness(t)
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+		spaID := "spa-client"
+		h.entra.addApp(map[string]any{
+			"displayName": "memorywell-dev-spa", "appId": spaID, "signInAudience": defaultAudience,
+			"tags": toAnySlice(desiredAppTags(h.options(CommandBootstrap, nil), appRoleSPA)),
+			"requiredResourceAccess": []any{map[string]any{
+				"resourceAppId": apiClientID, "resourceAccess": []any{map[string]any{"id": "scope", "type": "Scope"}},
+			}},
+		})
+		h.entra.addFlow(map[string]any{
+			"id": "flow-dry", "displayName": "memorywell-memwell-dev-email-otp",
+			"description": "drifted",
+			"conditions": map[string]any{"applications": map[string]any{"includeApplications": []any{
+				map[string]any{"appId": spaID},
+			}}},
+			"onInteractiveAuthFlowStart": map[string]any{"isSignUpAllowed": false},
+			"onAuthenticationMethodLoadStart": map[string]any{"identityProviders": []any{
+				map[string]any{"id": "EmailOtpSignup-OAUTH", "identityProviderType": "EmailOTP"},
+			}},
+			"onAttributeCollection": map[string]any{"attributes": []any{}},
+		})
+		outputs := &config.Outputs{Identity: map[string]any{
+			"environment": "dev", "baseName": "memwell", "subscriptionId": "sub-1",
+			"tenantId": testTenant, "apiClientId": apiClientID, "spaClientId": spaID,
+			"userFlowId": "flow-dry",
+		}}
+		if err := outputs.Save(h.cfg.OutputsPath()); err != nil {
+			t.Fatal(err)
+		}
+		opts := h.options(CommandBootstrap, func(o *Options) { o.DryRun = true })
+		if code := Run(context.Background(), opts); code != 0 {
+			t.Fatalf("code = %d\n%s", code, h.out.String())
+		}
+		if h.entra.mutationCount() != 0 {
+			t.Fatalf("dry-run mutated %d times", h.entra.mutationCount())
+		}
+		if !strings.Contains(h.out.String(), "Dry-run: would reconcile user flow attributes") {
+			t.Fatalf("output = %s", h.out.String())
+		}
+	})
+}

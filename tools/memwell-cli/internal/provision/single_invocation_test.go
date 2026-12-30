@@ -842,3 +842,52 @@ func seedOutputsForRuntimeTest(t *testing.T, h *orderedProvisionHarness) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidateEnvArgsIdentityFlagBranches(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Options)
+		want   int
+	}{
+		{name: "invalid action", mutate: func(o *Options) { o.Action = "delete" }, want: 1},
+		{name: "invalid mode", mutate: func(o *Options) { o.DeploymentMode = "bogus" }, want: 1},
+		{name: "bicep what-if", mutate: func(o *Options) { o.Action = "what-if"; o.BicepOnly = true }, want: 1},
+		{name: "invalid only", mutate: func(o *Options) { o.Only = "bogus" }, want: 1},
+		{name: "admin consent without bootstrap", mutate: func(o *Options) { o.AdminConsent = true }, want: 1},
+		{name: "rotate without bootstrap", mutate: func(o *Options) { o.RotateOperatorCertificate = true }, want: 1},
+		{name: "bootstrap without admin consent", mutate: func(o *Options) { o.BootstrapIdentity = true }, want: 1},
+		{name: "bootstrap without reconcile", mutate: func(o *Options) {
+			o.BootstrapIdentity = true
+			o.AdminConsent = true
+		}, want: 1},
+		{name: "bootstrap with only", mutate: func(o *Options) {
+			o.BootstrapIdentity = true
+			o.AdminConsent = true
+			o.ReconcileIdentity = true
+			o.Only = "functions"
+		}, want: 1},
+		{name: "valid bootstrap flags", mutate: func(o *Options) {
+			o.BootstrapIdentity = true
+			o.AdminConsent = true
+			o.ReconcileIdentity = true
+		}, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newOrderedProvisionHarness(t, "https://web.example/", "bff.example")
+			tt.mutate(&h.opts)
+			if code := validateEnvArgs(h.opts); code != tt.want {
+				t.Fatalf("code = %d, want %d\n%s", code, tt.want, h.buf.String())
+			}
+		})
+	}
+	// Dry-run logger rejects bootstrap.
+	h := newOrderedProvisionHarness(t, "https://web.example/", "bff.example")
+	h.opts.Log.SetDryRun(true)
+	h.opts.BootstrapIdentity = true
+	h.opts.AdminConsent = true
+	h.opts.ReconcileIdentity = true
+	if code := validateEnvArgs(h.opts); code != 1 {
+		t.Fatalf("dry-run bootstrap validation code = %d, want 1", code)
+	}
+}

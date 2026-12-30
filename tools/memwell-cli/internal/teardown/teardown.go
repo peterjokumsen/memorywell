@@ -20,18 +20,20 @@ import (
 )
 
 const (
-	flagName           = "--name"
-	keyVaultLabel      = "Key Vault "
-	resourceGroupLabel = "Resource group "
-	tagLifecycle       = "Lifecycle"
-	tagDataClass       = "DataClass"
-	tagEnvironment     = "Environment"
-	tagBaseName        = "BaseName"
-	disposableValue    = "disposable"
-	syntheticValue     = "synthetic"
-	defaultAllowlist   = "dev"
-	allowlistEnv       = "TEARDOWN_ALLOWED_ENVIRONMENTS"
-	allowSharedDelete  = "TEARDOWN_ALLOW_SHARED_DELETE"
+	flagName                 = "--name"
+	keyVaultLabel            = "Key Vault "
+	resourceGroupLabel       = "Resource group "
+	sharedResourceGroupLabel = "Shared resource group "
+	flagQuery                = "--query"
+	tagLifecycle             = "Lifecycle"
+	tagDataClass             = "DataClass"
+	tagEnvironment           = "Environment"
+	tagBaseName              = "BaseName"
+	disposableValue          = "disposable"
+	syntheticValue           = "synthetic"
+	defaultAllowlist         = "dev"
+	allowlistEnv             = "TEARDOWN_ALLOWED_ENVIRONMENTS"
+	allowSharedDelete        = "TEARDOWN_ALLOW_SHARED_DELETE"
 )
 
 // Options are the dependencies for one teardown run.
@@ -124,7 +126,7 @@ func Run(ctx context.Context, opts Options) int {
 	if opts.Shared {
 		deleteShared(ctx, opts)
 	} else {
-		opts.Log.Info("Shared resource group " + cfg.SharedRGName +
+		opts.Log.Info(sharedResourceGroupLabel + cfg.SharedRGName +
 			" kept (pass --shared to delete it too).")
 	}
 	return 0
@@ -179,7 +181,7 @@ func (o *Options) inspectSharedGroup(ctx context.Context) ([]resourceInfo, int) 
 	list := o.Az.Capture(ctx, az.AZ(
 		"resource", "list",
 		"--resource-group", o.Config.SharedRGName,
-		"--query", "[].{name:name,type:type,tags:tags}",
+		flagQuery, "[].{name:name,type:type,tags:tags}",
 		"-o", "json",
 	), false)
 	if list.ExitCode != 0 {
@@ -205,7 +207,7 @@ func (o *Options) inspectSharedGroup(ctx context.Context) ([]resourceInfo, int) 
 
 func (o *Options) logSubscriptionGroups(ctx context.Context) {
 	o.Log.Step("Groups in subscription:")
-	result := o.Az.Capture(ctx, az.AZ("group", "list", "--query", "[].name", "-o", "tsv"), true)
+	result := o.Az.Capture(ctx, az.AZ("group", "list", flagQuery, "[].name", "-o", "tsv"), true)
 	if result.ExitCode != 0 {
 		o.Log.Warn("Could not list resource groups in subscription.")
 		return
@@ -354,7 +356,7 @@ func (o *Options) dryRun(ctx context.Context, plan *teardownPlan) int {
 				o.Log.Info("  - " + resource.Type + " " + resource.Name)
 			}
 		} else {
-			o.Log.Info("Shared resource group " + o.Config.SharedRGName + " not found; skipping shared delete.")
+			o.Log.Info(sharedResourceGroupLabel + o.Config.SharedRGName + " not found; skipping shared delete.")
 		}
 		o.Log.Info("Shared resource group deletion planned: " + o.Config.SharedRGName + " (explicitly authorized).")
 	} else {
@@ -384,7 +386,7 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 	list := o.Az.Capture(ctx, az.AZ(
 		"resource", "list",
 		"--resource-group", o.Config.RGName,
-		"--query", "[].{name:name,type:type,tags:tags}",
+		flagQuery, "[].{name:name,type:type,tags:tags}",
 		"-o", "json",
 	), false)
 	if list.ExitCode != 0 {
@@ -607,7 +609,7 @@ func deleteShared(ctx context.Context, opts Options) {
 	if exists == "true" {
 		opts.Az.Run(ctx, az.AZ("group", "delete", flagName, opts.Config.SharedRGName, "--yes", "--no-wait"))
 	} else {
-		opts.Log.Info("Shared resource group " + opts.Config.SharedRGName + " not found; skipping delete.")
+		opts.Log.Info(sharedResourceGroupLabel + opts.Config.SharedRGName + " not found; skipping delete.")
 	}
 	opts.Log.Success("Teardown complete (environment and shared resource groups deleting).")
 }

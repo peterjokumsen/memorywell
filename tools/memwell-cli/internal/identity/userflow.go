@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -14,7 +15,10 @@ const (
 	emailOTPFlowODataType     = "#microsoft.graph.externalUsersSelfServiceSignUpEventsFlow"
 	onAttributeCollectionType = "#microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp"
 
-	userFlowAttributePathSuffix = "/microsoft.graph.externalUsersSelfServiceSignUpEventsFlow/onAttributeCollection/microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp/attributes"
+	userFlowAttributePathSuffix   = "/microsoft.graph.externalUsersSelfServiceSignUpEventsFlow/onAttributeCollection/microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp/attributes"
+	authenticationEventsFlowsPath = "/identity/authenticationEventsFlows"
+	emailAttributeLabel           = "Email Address"
+	displayNameAttributeLabel     = "Display Name"
 )
 
 type identityProviderSummary struct {
@@ -103,14 +107,14 @@ func desiredUserFlowAttributesBody() []map[string]any {
 	return []map[string]any{
 		{
 			"id":                    "email",
-			"displayName":           "Email Address",
+			"displayName":           emailAttributeLabel,
 			"description":           "Email address of the user",
 			"userFlowAttributeType": "builtIn",
 			"dataType":              "string",
 		},
 		{
 			"id":                    "displayName",
-			"displayName":           "Display Name",
+			"displayName":           displayNameAttributeLabel,
 			"description":           "Display name of the user",
 			"userFlowAttributeType": "builtIn",
 			"dataType":              "string",
@@ -123,7 +127,7 @@ func desiredUserFlowInputs() []map[string]any {
 	return []map[string]any{
 		{
 			"attribute":        "email",
-			"label":            "Email Address",
+			"label":            emailAttributeLabel,
 			"inputType":        "text",
 			"defaultValue":     nil,
 			"hidden":           true,
@@ -135,7 +139,7 @@ func desiredUserFlowInputs() []map[string]any {
 		},
 		{
 			"attribute":        "displayName",
-			"label":            "Display Name",
+			"label":            displayNameAttributeLabel,
 			"inputType":        "text",
 			"defaultValue":     nil,
 			"hidden":           false,
@@ -198,51 +202,69 @@ func ensureUserFlow(ctx context.Context, graph *graphClient, opts Options, state
 	if _, err := graph.list(ctx, "/identity/authenticationEventsFlows", &flows, "authenticationEventsFlow"); err != nil {
 		return "", graphActionError("list External ID user flows", err)
 	}
+	existing, err := selectUserFlow(flows, opts, state, spaClientID)
+	if err != nil {
+		return "", err
+	}
+	if existing == nil {
+		return createUserFlow(ctx, graph, opts, spaClientID, providerID)
+	}
+	return reconcileUserFlow(ctx, graph, opts, *existing, spaClientID, providerID)
+}
+
+func selectUserFlow(flows []userFlow, opts Options, state *identityState, spaClientID string) (*userFlow, error) {
 	name := userFlowDisplayName(opts)
+	named := namedUserFlows(flows, name)
+	if len(named) > 1 {
+		return nil, fmt.Errorf("multiple External ID user flows named %q exist; refusing duplicate selection", name)
+	}
+	if recordedID := strings.TrimSpace(state.lookupString("userFlowId")); recordedID != "" {
+		return findRecordedUserFlow(flows, recordedID, state)
+	}
+	if len(named) == 0 {
+		return nil, nil
+	}
+	if !userFlowBoundToApp(named[0], spaClientID) {
+		return nil, fmt.Errorf("External ID user flow %q (%s) is not bound to the intended SPA application %s; refusing unrelated flow adoption", name, named[0].ID, spaClientID)
+	}
+	candidate := named[0]
+	return &candidate, nil
+}
+
+func namedUserFlows(flows []userFlow, name string) []userFlow {
 	var named []userFlow
 	for _, flow := range flows {
 		if strings.TrimSpace(flow.DisplayName) == name {
 			named = append(named, flow)
 		}
 	}
-	if len(named) > 1 {
-		return "", fmt.Errorf("multiple External ID user flows named %q exist; refusing duplicate selection", name)
+	return named
+}
+
+func findRecordedUserFlow(flows []userFlow, recordedID string, state *identityState) (*userFlow, error) {
+	for i := range flows {
+		if strings.EqualFold(strings.TrimSpace(flows[i].ID), recordedID) {
+			flow := flows[i]
+			return &flow, nil
+		}
 	}
-	recordedID := strings.TrimSpace(state.lookupString("userFlowId"))
-	var existing *userFlow
-	if recordedID != "" {
-		for i := range flows {
-			if strings.EqualFold(strings.TrimSpace(flows[i].ID), recordedID) {
-				existing = &flows[i]
-				break
-			}
-		}
-		if existing == nil {
-			return "", fmt.Errorf("recorded External ID user flow %s was not found in tenant %s; refusing to create a replacement", recordedID, state.tenantID)
-		}
-	} else if len(named) == 1 {
-		candidate := named[0]
-		if !userFlowBoundToApp(candidate, spaClientID) {
-			return "", fmt.Errorf("External ID user flow %q (%s) is not bound to the intended SPA application %s; refusing unrelated flow adoption", name, candidate.ID, spaClientID)
-		}
-		existing = &candidate
+	return nil, fmt.Errorf("recorded External ID user flow %s was not found in tenant %s; refusing to create a replacement", recordedID, state.tenantID)
+}
+
+func createUserFlow(ctx context.Context, graph *graphClient, opts Options, spaClientID, providerID string) (string, error) {
+	if graph.DryRun {
+		opts.Log.Info("Dry-run: would create email-OTP-only sign-up/sign-in user flow " + userFlowDisplayName(opts) + " for SPA " + spaClientID + ".")
+		return dryRunPlaceholderID, nil
 	}
-	if existing == nil {
-		if graph.DryRun {
-			opts.Log.Info("Dry-run: would create email-OTP-only sign-up/sign-in user flow " + userFlowDisplayName(opts) + " for SPA " + spaClientID + ".")
-			return dryRunPlaceholderID, nil
-		}
-		var created userFlow
-		if err := graph.post(ctx, "/identity/authenticationEventsFlows", desiredUserFlowBody(opts, spaClientID, providerID), &created); err != nil {
-			return "", graphActionError("create External ID user flow", err)
-		}
-		if strings.TrimSpace(created.ID) == "" {
-			return "", fmt.Errorf("Microsoft Graph created user flow %q without an id", userFlowDisplayName(opts))
-		}
-		opts.Log.Success("Created email-OTP sign-up/sign-in user flow " + userFlowDisplayName(opts))
-		return created.ID, nil
+	var created userFlow
+	if err := graph.post(ctx, authenticationEventsFlowsPath, desiredUserFlowBody(opts, spaClientID, providerID), &created); err != nil {
+		return "", graphActionError("create External ID user flow", err)
 	}
-	return reconcileUserFlow(ctx, graph, opts, *existing, spaClientID, providerID)
+	if strings.TrimSpace(created.ID) == "" {
+		return "", fmt.Errorf("Microsoft Graph created user flow %q without an id", userFlowDisplayName(opts))
+	}
+	opts.Log.Success("Created email-OTP sign-up/sign-in user flow " + userFlowDisplayName(opts))
+	return created.ID, nil
 }
 
 func userFlowBoundToApp(flow userFlow, spaClientID string) bool {
@@ -274,11 +296,11 @@ func userFlowPageMatches(flow userFlow) bool {
 	if !strings.EqualFold(email.Attribute, "email") || !strings.EqualFold(display.Attribute, "displayName") {
 		return false
 	}
-	if email.Label != "Email Address" || email.InputType != "text" || !email.Hidden || email.Editable ||
+	if email.Label != emailAttributeLabel || email.InputType != "text" || !email.Hidden || email.Editable ||
 		!email.WriteToDirectory || !email.Required {
 		return false
 	}
-	if display.Label != "Display Name" || display.InputType != "text" || display.Hidden || !display.Editable ||
+	if display.Label != displayNameAttributeLabel || display.InputType != "text" || display.Hidden || !display.Editable ||
 		!display.WriteToDirectory || display.Required {
 		return false
 	}
@@ -286,42 +308,14 @@ func userFlowPageMatches(flow userFlow) bool {
 }
 
 func reconcileUserFlow(ctx context.Context, graph *graphClient, opts Options, flow userFlow, spaClientID, providerID string) (string, error) {
-	existingAttributes := userFlowAttributeIDs(flow)
-	var toAdd, toRemove []string
-	for _, attribute := range desiredUserFlowAttributes {
-		if !existingAttributes[attribute] {
-			toAdd = append(toAdd, attribute)
-		}
-	}
-	for attribute := range existingAttributes {
-		if !containsString(desiredUserFlowAttributes, attribute) {
-			toRemove = append(toRemove, attribute)
-		}
-	}
-	if len(toRemove) > 0 {
-		sortStrings(toRemove)
-	}
+	toAdd, toRemove := userFlowAttributeChanges(flow)
 	attributesChanged := len(toAdd) > 0 || len(toRemove) > 0
 	if attributesChanged {
-		action := "Dry-run: would reconcile user flow attributes"
-		if !graph.DryRun {
-			action = "Reconciling External ID user flow attributes"
-		}
-		opts.Log.Info(action + " for " + userFlowDisplayName(opts) + ".")
-		if !graph.DryRun {
-			for _, attribute := range toAdd {
-				if err := addUserFlowAttribute(ctx, graph, flow.ID, attribute); err != nil {
-					return "", graphActionError("add attribute "+attribute+" to External ID user flow", err)
-				}
-			}
-			for _, attribute := range toRemove {
-				if err := removeUserFlowAttribute(ctx, graph, flow.ID, attribute); err != nil {
-					return "", graphActionError("remove attribute "+attribute+" from External ID user flow", err)
-				}
-			}
+		err := applyUserFlowAttributeChanges(ctx, graph, opts, flow.ID, toAdd, toRemove)
+		if err != nil {
+			return "", err
 		}
 	}
-
 	body := userFlowUpdateBody(opts, flow, spaClientID, providerID, attributesChanged)
 	if len(body) <= 1 {
 		if !attributesChanged {
@@ -333,11 +327,51 @@ func reconcileUserFlow(ctx context.Context, graph *graphClient, opts Options, fl
 		opts.Log.Info("Dry-run: would reconcile email-OTP user flow supported settings/page configuration.")
 		return flow.ID, nil
 	}
-	if err := graph.patch(ctx, "/identity/authenticationEventsFlows/"+url.PathEscape(flow.ID), body); err != nil {
+	if err := graph.patch(ctx, authenticationEventsFlowsPath+"/"+url.PathEscape(flow.ID), body); err != nil {
 		return "", graphActionError("update External ID user flow", err)
 	}
 	opts.Log.Success("Reconciled email-OTP sign-up/sign-in user flow " + userFlowDisplayName(opts))
 	return flow.ID, nil
+}
+
+func userFlowAttributeChanges(flow userFlow) ([]string, []string) {
+	existing := userFlowAttributeIDs(flow)
+	toAdd := make([]string, 0)
+	for _, attribute := range desiredUserFlowAttributes {
+		if !existing[attribute] {
+			toAdd = append(toAdd, attribute)
+		}
+	}
+	toRemove := make([]string, 0)
+	for attribute := range existing {
+		if !containsString(desiredUserFlowAttributes, attribute) {
+			toRemove = append(toRemove, attribute)
+		}
+	}
+	sort.Strings(toRemove)
+	return toAdd, toRemove
+}
+
+func applyUserFlowAttributeChanges(ctx context.Context, graph *graphClient, opts Options, flowID string, toAdd, toRemove []string) error {
+	action := "Reconciling External ID user flow attributes"
+	if graph.DryRun {
+		action = "Dry-run: would reconcile user flow attributes"
+	}
+	opts.Log.Info(action + " for " + userFlowDisplayName(opts) + ".")
+	if graph.DryRun {
+		return nil
+	}
+	for _, attribute := range toAdd {
+		if err := addUserFlowAttribute(ctx, graph, flowID, attribute); err != nil {
+			return graphActionError("add attribute "+attribute+" to External ID user flow", err)
+		}
+	}
+	for _, attribute := range toRemove {
+		if err := removeUserFlowAttribute(ctx, graph, flowID, attribute); err != nil {
+			return graphActionError("remove attribute "+attribute+" from External ID user flow", err)
+		}
+	}
+	return nil
 }
 
 func userFlowUpdateBody(opts Options, flow userFlow, spaClientID, providerID string, attributesChanged bool) map[string]any {
@@ -379,21 +413,13 @@ func userFlowUpdateBody(opts Options, flow userFlow, spaClientID, providerID str
 }
 
 func addUserFlowAttribute(ctx context.Context, graph *graphClient, flowID, attributeID string) error {
-	path := "/identity/authenticationEventsFlows/" + url.PathEscape(flowID) + userFlowAttributePathSuffix + "/$ref"
+	path := authenticationEventsFlowsPath + "/" + url.PathEscape(flowID) + userFlowAttributePathSuffix + "/$ref"
 	return graph.post(ctx, path, map[string]any{
 		"@odata.id": graphBaseURL + "/identity/userFlowAttributes/" + url.PathEscape(attributeID),
 	}, nil)
 }
 
 func removeUserFlowAttribute(ctx context.Context, graph *graphClient, flowID, attributeID string) error {
-	path := "/identity/authenticationEventsFlows/" + url.PathEscape(flowID) + userFlowAttributePathSuffix + "/" + url.PathEscape(attributeID) + "/$ref"
+	path := authenticationEventsFlowsPath + "/" + url.PathEscape(flowID) + userFlowAttributePathSuffix + "/" + url.PathEscape(attributeID) + "/$ref"
 	return graph.request(ctx, http.MethodDelete, path, nil, nil)
-}
-
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
 }

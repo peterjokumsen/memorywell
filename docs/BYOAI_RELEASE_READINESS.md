@@ -123,7 +123,9 @@ CI tests.
   recorded object/service-principal conflicts and cross-environment reuse fail
   closed before writes (deliberate verified adoption of the owner's existing API
   registration remains supported; legacy untagged environment SPA adoption
-  requires verified API-scope binding and adds ownership tags). Operator certificate handling preserves all
+  requires verified API-scope binding; legacy untagged operator adoption
+  requires verified local/registered credential or recorded/role-access
+  provenance; both add ownership tags). Operator certificate handling preserves all
   unrelated owner `keyCredentials`, validates key/cert match, expiry, file mode
   and credential identity, writes atomically, requires explicit
   `--rotate-operator-certificate` for recovery/rotation, and reports

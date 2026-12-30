@@ -292,7 +292,7 @@ func validateConfiguredApplications(ctx context.Context, graph *graphClient, opt
 		return err
 	}
 	if apiApp != nil {
-		if err := validateRecordedServicePrincipal(ctx, graph, opts, "API application", apiApp.AppID, state.lookupString("apiServicePrincipalId")); err != nil {
+		if err := validateRecordedServicePrincipal(ctx, graph, opts, labelAPIApplication, apiApp.AppID, state.lookupString("apiServicePrincipalId")); err != nil {
 			return err
 		}
 	}
@@ -305,7 +305,7 @@ func validateConfiguredApplications(ctx context.Context, graph *graphClient, opt
 		return err
 	}
 	if spaApp != nil {
-		if err := validateRecordedServicePrincipal(ctx, graph, opts, "SPA application", spaApp.AppID, state.lookupString("spaServicePrincipalId")); err != nil {
+		if err := validateRecordedServicePrincipal(ctx, graph, opts, labelSPAApplication, spaApp.AppID, state.lookupString("spaServicePrincipalId")); err != nil {
 			return err
 		}
 	}
@@ -347,7 +347,7 @@ func locateAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 		if app == nil {
 			return nil, fmt.Errorf("configured ENTRA_API_CLIENT_ID %s was not found in tenant %s; refusing to create a replacement application", state.apiClientID, state.tenantID)
 		}
-		if err := validateRecordedAppObjectID(app, state, "apiAppObjectId", "API application"); err != nil {
+		if err := validateRecordedAppObjectID(app, state, "apiAppObjectId", labelAPIApplication); err != nil {
 			return nil, err
 		}
 		explicit := state.apiFromState || strings.TrimSpace(opts.lookup("ENTRA_API_CLIENT_ID")) != ""
@@ -376,7 +376,7 @@ func locateAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 			"untagged API application discovered by display name is not verified MemoryWell ownership"); err != nil {
 			return nil, err
 		}
-		if err := validateRecordedAppObjectID(&matches[0], state, "apiAppObjectId", "API application"); err != nil {
+		if err := validateRecordedAppObjectID(&matches[0], state, "apiAppObjectId", labelAPIApplication); err != nil {
 			return nil, err
 		}
 		return &matches[0], nil
@@ -587,7 +587,7 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		if app == nil {
 			return nil, fmt.Errorf("configured ENTRA_SPA_CLIENT_ID %s was not found in tenant %s; refusing to create a replacement application", state.spaClientID, state.tenantID)
 		}
-		if err := validateRecordedAppObjectID(app, state, "spaAppObjectId", "SPA application"); err != nil {
+		if err := validateRecordedAppObjectID(app, state, "spaAppObjectId", labelSPAApplication); err != nil {
 			return nil, err
 		}
 		allowUntagged := state.spaFromState || legacySPAAdoptionVerified(app, opts, apiClientID)
@@ -611,7 +611,7 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 			"untagged SPA application discovered by display name is not verified as the legacy MemoryWell SPA bound to API "+apiClientID+" for environment "+opts.Config.Environment); err != nil {
 			return nil, err
 		}
-		if err := validateRecordedAppObjectID(&matches[0], state, "spaAppObjectId", "SPA application"); err != nil {
+		if err := validateRecordedAppObjectID(&matches[0], state, "spaAppObjectId", labelSPAApplication); err != nil {
 			return nil, err
 		}
 		opts.logLegacyAdoption(&matches[0], allowUntagged && !hasOwnershipTags(matches[0].Tags))

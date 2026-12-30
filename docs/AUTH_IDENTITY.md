@@ -160,8 +160,11 @@ Standalone identity maintenance commands remain available:
    untagged environment-scoped `memorywell-<env>-spa` app is adopted only when
    it verifies as the MemoryWell SPA bound to the intended API registration
    (exact environment-scoped name/single-tenant audience and API scope
-   `requiredResourceAccess`), then tagged; untagged/unrelated apps otherwise
-   fail closed. Partial failures create no duplicates on rerun.
+   `requiredResourceAccess`), then tagged; a legacy untagged
+   `memorywell-<env>-operator` app is adopted only when verified by recorded
+   operator ID, matching local/registered MemoryWell certificate credential,
+   or its MemoryWell Graph role-access shape, then tagged; untagged/unrelated
+   apps otherwise fail closed. Partial failures create no duplicates on rerun.
 4. Reuses the configured API registration (or a uniquely named tagged
    `memorywell-<env>-api` registration), ensures the `api://<client-id>`
    identifier URI, v2 access tokens (`requestedAccessTokenVersion=2`) and the

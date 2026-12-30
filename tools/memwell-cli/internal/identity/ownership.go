@@ -7,6 +7,10 @@ import (
 )
 
 const (
+	labelAPIApplication   = "API application"
+	labelSPAApplication   = "SPA application"
+	labelIdentityOperator = "identity operator"
+
 	appOwnershipPrefix   = "memorywell:"
 	appTagManaged        = appOwnershipPrefix + "managed"
 	appTagRolePrefix     = appOwnershipPrefix + "role="

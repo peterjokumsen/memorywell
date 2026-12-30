@@ -12,6 +12,13 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
 )
 
+const (
+	httpsScheme               = "https://"
+	runtimeReconcileLogPrefix = "Runtime reconciliation failed: "
+	runtimeReconcileFailure   = "runtime reconciliation failed"
+	identityReconcileFailure  = "identity reconciliation failed"
+)
+
 type verifiedEndpoints struct {
 	WebOrigin  string
 	APIFQDN    string
@@ -31,7 +38,7 @@ func parseVerifiedWebOrigin(raw string) (string, error) {
 		parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.Path != "" && parsed.Path != "/") {
 		return "", fmt.Errorf("Static Web App URL must be an explicit HTTPS origin: %q", raw)
 	}
-	return "https://" + parsed.Host, nil
+	return httpsScheme + parsed.Host, nil
 }
 
 func parseVerifiedAPIFQDN(raw string) (string, error) {
@@ -42,7 +49,7 @@ func parseVerifiedAPIFQDN(raw string) (string, error) {
 	if strings.Contains(trimmed, "://") || strings.ContainsAny(trimmed, " \t\r\n/?#@*") {
 		return "", fmt.Errorf("BFF function hostname output is not a verified hostname: %q", raw)
 	}
-	parsed, err := url.Parse("https://" + trimmed)
+	parsed, err := url.Parse(httpsScheme + trimmed)
 	if err != nil || parsed.Hostname() == "" || parsed.Port() != "" {
 		return "", fmt.Errorf("BFF function hostname output is not a verified hostname: %q", raw)
 	}
@@ -64,7 +71,7 @@ func resolveVerifiedEndpoints(outputs *config.Outputs) (verifiedEndpoints, error
 	return verifiedEndpoints{
 		WebOrigin:  webOrigin,
 		APIFQDN:    fqdn,
-		APIBaseURL: "https://" + fqdn,
+		APIBaseURL: httpsScheme + fqdn,
 	}, nil
 }
 
@@ -138,7 +145,7 @@ func (o *Options) desiredCORSOrigins(outputs *config.Outputs, webOrigin string) 
 		if err != nil {
 			return nil, err
 		}
-		if !strings.Contains(origin, "://") || !strings.HasPrefix(origin, "https://") {
+		if !strings.Contains(origin, "://") || !strings.HasPrefix(origin, httpsScheme) {
 			return nil, fmt.Errorf("Static Web App origin must use HTTPS: %q", webOrigin)
 		}
 		found := false
@@ -161,7 +168,7 @@ func (o *Options) desiredMCPResourceURL(outputs *config.Outputs, apiBaseURL stri
 	}
 	if strings.TrimSpace(apiBaseURL) == "" && outputs != nil {
 		if fqdn, err := parseVerifiedAPIFQDN(outputs.GetString("bff.functionAppFqdn")); err == nil {
-			apiBaseURL = "https://" + fqdn
+			apiBaseURL = httpsScheme + fqdn
 		}
 	}
 	if strings.TrimSpace(apiBaseURL) == "" {
@@ -196,16 +203,16 @@ func (o *Options) reconcileRuntimeAfterInfrastructure(ctx context.Context) int {
 	outputs := o.loadOutputs()
 	endpoints, err := resolveVerifiedEndpoints(outputs)
 	if err != nil {
-		o.Log.Error("Runtime reconciliation failed: " + err.Error())
+		o.Log.Error(runtimeReconcileLogPrefix + err.Error())
 		o.failOperation(phaseFunctions, "", opReconcileRuntime, "verified deployment outputs are incomplete")
-		o.failPhase(phaseFunctions, 1, "runtime reconciliation failed")
+		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
 		return 1
 	}
 	corsOrigins, err := o.desiredCORSOrigins(outputs, endpoints.WebOrigin)
 	if err != nil {
-		o.Log.Error("Runtime reconciliation failed: " + err.Error())
+		o.Log.Error(runtimeReconcileLogPrefix + err.Error())
 		o.failOperation(phaseFunctions, "", opReconcileRuntime, "invalid CORS configuration")
-		o.failPhase(phaseFunctions, 1, "runtime reconciliation failed")
+		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
 		return 1
 	}
 	mcpResourceURL := o.desiredMCPResourceURL(outputs, endpoints.APIBaseURL)
@@ -217,15 +224,15 @@ func (o *Options) reconcileRuntimeAfterInfrastructure(ctx context.Context) int {
 	}
 	o.startOperation(phaseFunctions, "", opReconcileRuntime, "Reconcile CORS and runtime configuration")
 	if err := o.ensureBFFRuntimeSettings(ctx, outputs, settings); err != nil {
-		o.Log.Error("Runtime reconciliation failed: " + err.Error())
+		o.Log.Error(runtimeReconcileLogPrefix + err.Error())
 		o.failOperation(phaseFunctions, "", opReconcileRuntime, "runtime configuration update failed")
-		o.failPhase(phaseFunctions, 1, "runtime reconciliation failed")
+		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
 		return 1
 	}
 	o.updateRuntimeOutputs(outputs, endpoints, corsOrigins, mcpResourceURL)
 	if err := o.saveOutputs(outputs); err != nil {
 		o.failOperation(phaseFunctions, "", opReconcileRuntime, "saving runtime configuration outputs failed")
-		o.failPhase(phaseFunctions, 1, "runtime reconciliation failed")
+		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
 		return 1
 	}
 	o.succeedOperation(phaseFunctions, "", opReconcileRuntime, "")
@@ -236,7 +243,7 @@ func (o *Options) reconcileRuntimeAfterInfrastructure(ctx context.Context) int {
 		if o.IdentityReconciler == nil {
 			o.Log.Error("identity reconciliation requested but no reconciler is configured")
 			o.failOperation(phaseFunctions, "", opReconcileIdentity, "reconciler is not configured")
-			o.failPhase(phaseFunctions, 1, "identity reconciliation failed")
+			o.failPhase(phaseFunctions, 1, identityReconcileFailure)
 			return 1
 		}
 		o.startOperation(phaseFunctions, "", opReconcileIdentity, "Reconcile Entra External ID application URLs")
@@ -245,8 +252,8 @@ func (o *Options) reconcileRuntimeAfterInfrastructure(ctx context.Context) int {
 		})
 		if rc != 0 {
 			o.Log.Error("Entra External ID identity reconciliation failed before publish")
-			o.failOperation(phaseFunctions, "", opReconcileIdentity, "identity reconciliation failed")
-			o.failPhase(phaseFunctions, rc, "identity reconciliation failed")
+			o.failOperation(phaseFunctions, "", opReconcileIdentity, identityReconcileFailure)
+			o.failPhase(phaseFunctions, rc, identityReconcileFailure)
 			return rc
 		}
 		o.succeedOperation(phaseFunctions, "", opReconcileIdentity, "")

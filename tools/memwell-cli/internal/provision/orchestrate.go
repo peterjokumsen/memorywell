@@ -8,6 +8,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	configValidationFailedReason = "configuration validation failed"
+	provisionAllCommand          = "provision-all"
+)
+
 type envSubstep struct {
 	name              string
 	action            string
@@ -104,11 +109,11 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-env")
 	if rc := validateDeploymentNames(opts); rc != 0 {
-		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
+		opts.setUnattachedFailure("Provisioning environment", rc, configValidationFailedReason)
 		return rc
 	}
 	if rc := validateEnvArgs(opts); rc != 0 {
-		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
+		opts.setUnattachedFailure("Provisioning environment", rc, configValidationFailedReason)
 		return rc
 	}
 	ownsView := opts.view == nil
@@ -179,6 +184,16 @@ func validateProvisionedResources(ctx context.Context, opts Options) int {
 }
 
 func validateEnvArgs(opts Options) int {
+	if rc := validateEnvDeploymentArgs(opts); rc != 0 {
+		return rc
+	}
+	if rc := validateEnvOwnerArgs(opts); rc != 0 {
+		return rc
+	}
+	return validateEnvIdentityArgs(opts)
+}
+
+func validateEnvDeploymentArgs(opts Options) int {
 	if opts.Action != "create" && opts.Action != "what-if" {
 		opts.Log.Error("Invalid --action: " + opts.Action + " (expected create or what-if)")
 		return 1
@@ -195,6 +210,10 @@ func validateEnvArgs(opts Options) int {
 		opts.Log.Error("Invalid --only: " + opts.Only + " (expected one of foundation, databases, functions)")
 		return 1
 	}
+	return 0
+}
+
+func validateEnvOwnerArgs(opts Options) int {
 	provider := strings.TrimSpace(opts.OwnerProvider)
 	userID := strings.TrimSpace(opts.OwnerUserID)
 	if (provider == "") != (userID == "") {
@@ -205,6 +224,10 @@ func validateEnvArgs(opts Options) int {
 		opts.Log.Error("Initial-owner bootstrap requires a full environment deployment (--deployment-mode all and no --only); run `memwell owner bootstrap` separately for partial runs.")
 		return 1
 	}
+	return 0
+}
+
+func validateEnvIdentityArgs(opts Options) int {
 	if opts.AdminConsent && !opts.BootstrapIdentity {
 		opts.Log.Error("--admin-consent requires --bootstrap-identity; administrator consent is never implied by --yes.")
 		return 1
@@ -213,22 +236,28 @@ func validateEnvArgs(opts Options) int {
 		opts.Log.Error("--rotate-operator-certificate requires --bootstrap-identity.")
 		return 1
 	}
-	if opts.BootstrapIdentity {
-		if !opts.AdminConsent {
-			opts.Log.Error("administrator consent is a privileged change; pass --admin-consent explicitly together with --bootstrap-identity")
-			return 1
-		}
-		if opts.Action != "create" || opts.BicepOnly || (opts.Log != nil && opts.Log.DryRun()) ||
-			opts.DeploymentMode != "all" || opts.Only != "" {
-			opts.Log.Error("identity bootstrap requires a full create provisioning run (--action create without --dry-run, --bicep-only, --only or partial --deployment-mode).")
-			return 1
-		}
-		if opts.webPublishRequested() && !opts.ReconcileIdentity {
-			opts.Log.Error("identity bootstrap during provisioning requires --reconcile-identity so the discovered SWA origin is reconciled before publish.")
-			return 1
-		}
+	if !opts.BootstrapIdentity {
+		return 0
+	}
+	if !opts.AdminConsent {
+		opts.Log.Error("administrator consent is a privileged change; pass --admin-consent explicitly together with --bootstrap-identity")
+		return 1
+	}
+	if !fullCreateProvisioning(opts) {
+		opts.Log.Error("identity bootstrap requires a full create provisioning run (--action create without --dry-run, --bicep-only, --only or partial --deployment-mode).")
+		return 1
+	}
+	if opts.webPublishRequested() && !opts.ReconcileIdentity {
+		opts.Log.Error("identity bootstrap during provisioning requires --reconcile-identity so the discovered SWA origin is reconciled before publish.")
+		return 1
 	}
 	return 0
+}
+
+func fullCreateProvisioning(opts Options) bool {
+	return opts.Action == "create" && !opts.BicepOnly &&
+		(opts.Log == nil || !opts.Log.DryRun()) &&
+		opts.DeploymentMode == "all" && opts.Only == ""
 }
 
 // ProvisionOwner records the operator-authorized initial-owner bootstrap in
@@ -301,13 +330,9 @@ func (o *Options) setUnattachedFailureWithNextStep(phase string, rc int, reason,
 // ProvisionAll provisions shared resources first, then the environment.
 func ProvisionAll(ctx context.Context, opts Options) int {
 	opts.setDefaults()
-	opts.Log.InitCommandLog("provision-all")
-	if rc := validateDeploymentNames(opts); rc != 0 {
-		reportFailure(opts, rc, nil, "provision-all")
-		return rc
-	}
-	if rc := validateEnvArgs(opts); rc != 0 {
-		reportFailure(opts, rc, nil, "provision-all")
+	opts.Log.InitCommandLog(provisionAllCommand)
+	if rc := validateProvisionAllArgs(opts); rc != 0 {
+		reportFailure(opts, rc, nil, provisionAllCommand)
 		return rc
 	}
 	ownsView := opts.view == nil
@@ -315,45 +340,42 @@ func ProvisionAll(ctx context.Context, opts Options) int {
 		opts.ensureView(ctx, "all")
 	}
 	if rc := prepareIdentityAndConfig(ctx, &opts); rc != 0 {
-		if opts.view != nil && !opts.view.HasFailure() {
-			opts.setUnattachedFailure("Identity preparation", rc, "configuration validation failed")
-		}
-		if opts.view != nil {
-			opts.view.AddFailureContext("Shared deployment was not started because identity preparation or web prerequisites failed.")
-		}
-		if ownsView {
-			opts.finishView(rc)
-		}
-		return rc
+		return finishProvisionAllFailure(opts, rc, ownsView, "Shared deployment was not started because identity preparation or web prerequisites failed.")
 	}
-
 	rc := ProvisionShared(ctx, opts)
 	if rc != 0 {
 		opts.failPhase(phaseShared, rc, "shared deployment failed")
-		if opts.view != nil {
-			opts.view.AddFailureContext("Shared deployment failed; aborting before environment deployment.")
-		}
-		if ownsView {
-			opts.finishView(rc)
-		}
-		return rc
+		return finishProvisionAllFailure(opts, rc, ownsView, "Shared deployment failed; aborting before environment deployment.")
 	}
-
 	rc = runEnvironmentProvision(ctx, opts)
 	if rc != 0 {
-		if opts.view != nil {
-			opts.view.AddFailureContext("Environment deployment failed; remaining phases were not run.")
-		}
-		if ownsView {
-			opts.finishView(rc)
-		}
-		return rc
+		return finishProvisionAllFailure(opts, rc, ownsView, "Environment deployment failed; remaining phases were not run.")
 	}
 	opts.Log.Detail("All deployments completed successfully.")
 	if ownsView {
 		opts.finishView(0)
 	}
 	return 0
+}
+
+func validateProvisionAllArgs(opts Options) int {
+	if rc := validateDeploymentNames(opts); rc != 0 {
+		return rc
+	}
+	return validateEnvArgs(opts)
+}
+
+func finishProvisionAllFailure(opts Options, rc int, ownsView bool, context string) int {
+	if opts.view != nil && rc > 0 && !opts.view.HasFailure() {
+		opts.setUnattachedFailure("Identity preparation", rc, configValidationFailedReason)
+	}
+	if opts.view != nil {
+		opts.view.AddFailureContext(context)
+	}
+	if ownsView {
+		opts.finishView(rc)
+	}
+	return rc
 }
 
 // reportFailure emits the legacy Provisioning failure summary. Structured View
