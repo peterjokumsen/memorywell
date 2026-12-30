@@ -85,6 +85,7 @@ async def seed(store: InMemoryBffCosmosStore) -> None:
             "householdId": "h1",
             "chronicleId": "c1",
             "scopes": ALL_SCOPES.split(),
+            "clientId": "mcp-client-1",
             "status": "active",
             "createdAt": "2026-12-29T10:00:00Z",
             "expiresAt": None,

@@ -266,7 +266,9 @@ class AccessTokenVerifier:
         if not isinstance(issuer, str) or not issuer.strip():
             raise AuthenticationError("Token is missing issuer")
         display = _display_name(claims, subject)
-        client_id = claims.get("azp") if isinstance(claims.get("azp"), str) else None
+        client_id = _token_client_id(claims)
+        if client_id is None:
+            raise AuthenticationError("Token is missing an authorized client identifier")
         return AuthenticatedPrincipal(
             user_id=subject.strip(),
             user_details=display,
@@ -305,6 +307,14 @@ def _display_name(claims: Mapping[str, Any], fallback: str) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return fallback
+
+
+def _token_client_id(claims: Mapping[str, Any]) -> str | None:
+    for key in ("azp", "appid"):
+        value = claims.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
 
 
 def bearer_token(authorization_header: str | None) -> str | None:

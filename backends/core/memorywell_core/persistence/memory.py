@@ -222,6 +222,8 @@ def apply_memory_updates(memory: MemoryDocument, updates: Mapping[str, Any]) -> 
 class IMemoryStore(Protocol):
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument: ...
 
+    async def create_async(self, memory: MemoryDocument) -> MemoryDocument: ...
+
     async def get_async(
         self, memory_id: str, chronicle_id: str | None
     ) -> MemoryDocument | None: ...
@@ -261,6 +263,15 @@ class InMemoryMemoryStore:
     async def upsert_async(self, memory: MemoryDocument) -> MemoryDocument:
         await asyncio.sleep(0)
         async with self._gate:
+            self._items[memory.id] = clone_memory(memory)
+            return clone_memory(memory)
+
+    async def create_async(self, memory: MemoryDocument) -> MemoryDocument:
+        await asyncio.sleep(0)
+        async with self._gate:
+            existing = self._items.get(memory.id)
+            if existing is not None:
+                return clone_memory(existing)
             self._items[memory.id] = clone_memory(memory)
             return clone_memory(memory)
 
@@ -314,12 +325,23 @@ class MemoryRepository:
         last_error: Exception | None = None
         for attempt in range(1, self._attempts + 1):
             try:
-                return await self._store.upsert_async(memory)
+                return await self._create_only(memory)
             except Exception as error:
                 last_error = error
                 if attempt < self._attempts:
                     await asyncio.sleep(self._retry_delay)
         raise last_error or InvalidOperationError("Memory persistence failed.")
+
+    async def _create_only(self, memory: MemoryDocument) -> MemoryDocument:
+        store: Any = self._store
+        if callable(getattr(store, "create_async", None)):
+            created: MemoryDocument = await store.create_async(memory)
+            return created
+        existing = await store.get_async(memory.id, memory.chronicle_id or None)
+        if existing is not None:
+            return existing
+        saved: MemoryDocument = await store.upsert_async(memory)
+        return saved
 
     async def update_fields_async(
         self,

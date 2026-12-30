@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -32,10 +33,30 @@ WRITE_SCOPES = frozenset({SCOPE_MEMORY_WRITE, SCOPE_MEDIA_WRITE, SCOPE_TRANSCRIP
 MAX_GRANT_DAYS = 365
 GRANT_CONTAINER = "integrationGrants"
 _TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_CLIENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,200}$")
 
 
 class GrantValidationError(ValueError):
     """Raised when an integration grant request is malformed or over-scoped."""
+
+
+def configured_integration_clients(
+    settings: Settings | Mapping[str, str | None] | None = None,
+) -> tuple[str, ...]:
+    config = settings if isinstance(settings, Settings) else Settings(settings)
+    raw = config.get("INTEGRATION_ALLOWED_CLIENT_IDS")
+    if raw is None or not raw.strip():
+        return ()
+    clients: list[str] = []
+    for part in raw.split(","):
+        value = part.strip()
+        if not value:
+            continue
+        if not _CLIENT_ID_PATTERN.match(value):
+            raise GrantValidationError("Invalid integration client identifier configuration")
+        if value not in clients:
+            clients.append(value)
+    return tuple(clients)
 
 
 def configured_contributor_scopes(
@@ -116,21 +137,57 @@ def _grant_sort_key(grant: dict[str, Any]) -> str:
 def grant_matches_principal(grant: Mapping[str, Any], principal: AuthenticatedPrincipal) -> bool:
     user_id = read_string(grant, "userId")
     provider = read_string(grant, "identityProvider")
-    if user_id != principal.user_id:
+    if not user_id or user_id != principal.user_id:
         return False
-    if provider and provider.strip():
-        return provider.lower() == principal.identity_provider.lower()
-    return True
+    if not provider or not provider.strip():
+        return False
+    return provider.lower() == principal.identity_provider.lower()
+
+
+def grant_client_matches(grant: Mapping[str, Any], principal: AuthenticatedPrincipal) -> bool:
+    grant_client = read_string(grant, "clientId")
+    principal_client = principal.client_id
+    if not grant_client or not grant_client.strip():
+        return False
+    if not principal_client or not principal_client.strip():
+        return False
+    return grant_client.casefold() == principal_client.casefold()
+
+
+def _normalize_client_id(
+    requested: Any,
+    principal: AuthenticatedPrincipal,
+    allowed_clients: tuple[str, ...],
+) -> str:
+    candidate = requested if requested is not None else principal.client_id
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise GrantValidationError("A verified OAuth client identifier is required")
+    normalized = candidate.strip()
+    if not _CLIENT_ID_PATTERN.match(normalized):
+        raise GrantValidationError("Invalid integration client identifier")
+    if allowed_clients and normalized not in allowed_clients:
+        raise GrantValidationError("Integration client is not allowed by configuration")
+    return normalized
 
 
 class IntegrationGrantService:
-    def __init__(self, documents: IDocumentStore, allowed_scopes: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        documents: IDocumentStore,
+        allowed_scopes: tuple[str, ...],
+        allowed_clients: tuple[str, ...] = (),
+    ) -> None:
         self._documents = documents
         self._allowed_scopes = allowed_scopes
+        self._allowed_clients = allowed_clients
 
     @property
     def allowed_scopes(self) -> tuple[str, ...]:
         return self._allowed_scopes
+
+    @property
+    def allowed_clients(self) -> tuple[str, ...]:
+        return self._allowed_clients
 
     async def create_async(
         self,
@@ -139,7 +196,7 @@ class IntegrationGrantService:
         chronicle_id: str,
         scopes: Any,
         *,
-        client_id: str | None = None,
+        client_id: Any = None,
         expires_at: Any = None,
         role: MemoryWellRole,
         now: datetime | None = None,
@@ -148,24 +205,25 @@ class IntegrationGrantService:
             raise GrantValidationError("Only contributors who can write may grant access")
         normalized_scopes = validate_scope_subset(scopes, self._allowed_scopes)
         normalized_expiry = parse_expiry(expires_at, now)
+        normalized_client = _normalize_client_id(client_id, principal, self._allowed_clients)
         timestamp = (now or utc_now()).astimezone(UTC)
         created_at = timestamp.strftime(_TIMESTAMP_FORMAT)
         grant_id = str(
             Uuid5.create(
                 f"grant|{principal.identity_provider.lower()}|{principal.user_id}|"
-                f"{household_id}|{chronicle_id}|{client_id or 'default'}|{created_at}"
+                f"{household_id}|{chronicle_id}|{normalized_client}|{created_at}"
             )
         )
         grant: dict[str, Any] = {
             "id": grant_id,
             "userId": principal.user_id,
             "identityProvider": principal.identity_provider,
+            "issuer": principal.identity_provider,
+            "subject": principal.user_id,
             "householdId": household_id,
             "chronicleId": chronicle_id,
             "scopes": list(normalized_scopes),
-            "clientId": client_id.strip()
-            if isinstance(client_id, str) and client_id.strip()
-            else None,
+            "clientId": normalized_client,
             "status": "active",
             "createdAt": created_at,
             "revokedAt": None,
@@ -219,8 +277,16 @@ class IntegrationGrantService:
         scope: str,
         now: datetime | None = None,
     ) -> GrantAuthorization | None:
+        if scope not in self._allowed_scopes:
+            return None
+        if not principal.has_scope(scope):
+            return None
+        if not principal.client_id or not principal.client_id.strip():
+            return None
         grants = await self.list_async(principal, now=now)
         for grant in grants:
+            if not grant_client_matches(grant, principal):
+                continue
             if read_string(grant, "householdId") != household_id:
                 continue
             if read_string(grant, "chronicleId") != chronicle_id:

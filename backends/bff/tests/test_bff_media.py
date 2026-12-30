@@ -442,12 +442,10 @@ async def test_upload_rejects_missing_or_deleted_memory_without_success() -> Non
 
 async def test_upload_reports_conflict_when_media_link_mutation_fails() -> None:
     class ConflictingStore(InMemoryBffCosmosStore):
-        async def mutate_entity_async(self, entity, document_id, partition_key, mutator, *args):
+        async def replace_if_version_async(self, entity, document, expected_version):
             if entity == "memories":
                 raise InvalidOperationError("Concurrent update conflict.")
-            return await super().mutate_entity_async(
-                entity, document_id, partition_key, mutator, *args
-            )
+            return await super().replace_if_version_async(entity, document, expected_version)
 
     store = ConflictingStore()
     await seed(store)
