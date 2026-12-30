@@ -5,21 +5,18 @@ param name string
 param location string
 param tags object = {}
 
-resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
-  name: name
-  location: location
-  sku: {
-    name: sku
-    tier: sku
+// The pinned AVM module omits identity when managedIdentities is unset, which
+// is required for SWA Free (Azure rejects any identity block, even type None).
+module staticSite 'br:mcr.microsoft.com/bicep/avm/res/web/static-site:0.9.6' = {
+  name: 'swa-${name}'
+  params: {
+    name: name
+    location: location
+    sku: sku
+    tags: tags
+    enableTelemetry: false
   }
-  // SWA Free rejects managed service identities; Standard already supported
-  // SystemAssigned before #583, so keep that behavior only for Standard.
-  identity: {
-    type: sku == 'Free' ? 'None' : 'SystemAssigned'
-  }
-  tags: tags
-  properties: {}
 }
 
-output appUrl string = 'https://${swa.properties.defaultHostname}'
-output sku string = swa.sku.name
+output appUrl string = 'https://${staticSite.outputs.defaultHostname}'
+output sku string = sku

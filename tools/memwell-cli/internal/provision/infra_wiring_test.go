@@ -61,8 +61,18 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 	if strings.Contains(swa, "staticSites/config") || strings.Contains(swa, "backends") {
 		t.Errorf("swa.bicep should not configure linked backend/app settings")
 	}
-	if !strings.Contains(swa, "type: sku == 'Free' ? 'None' : 'SystemAssigned'") {
-		t.Errorf("swa.bicep must avoid managed identities on SWA Free while preserving Standard behavior")
+	if strings.Contains(swa, "'None'") {
+		t.Errorf("swa.bicep must not set identity type None on SWA Free; Azure rejects the identity block even when type is None")
+	}
+	for _, expected := range []string{
+		"module staticSite 'br:mcr.microsoft.com/bicep/avm/res/web/static-site:0.9.6'",
+		"enableTelemetry: false",
+		"sku: sku",
+		"output appUrl string = 'https://${staticSite.outputs.defaultHostname}'",
+	} {
+		if !strings.Contains(swa, expected) {
+			t.Errorf("swa.bicep missing pinned AVM static-site wiring %q", expected)
+		}
 	}
 	for _, expected := range []string{"param swaSku string = 'Free'", "sku: swaSku", "output webAppSku string = swa.outputs.sku"} {
 		if !strings.Contains(functions, expected) {
