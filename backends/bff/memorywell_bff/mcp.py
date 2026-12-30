@@ -190,10 +190,13 @@ def tool_definitions() -> list[dict[str, Any]]:
                     "language": {"type": "string", "maxLength": 32},
                     "durationSeconds": {"type": "number"},
                     "source": {"type": "string", "maxLength": 64},
+                    "mediaContentHash": {"type": "string", "maxLength": 64},
+                    "sourceMediaHash": {"type": "string", "maxLength": 64},
+                    "mediaVersion": {"type": "string", "maxLength": 256},
                     "idempotencyKey": {"type": "string", "maxLength": 128},
                     "confirm": confirm,
                 },
-                ["chronicleId", "memoryId", "text", "confirm"],
+                ["chronicleId", "memoryId", "text", "mediaContentHash", "confirm"],
             ),
             "annotations": {"readOnlyHint": False, "destructiveHint": False},
             "scopes": [SCOPE_TRANSCRIPT_WRITE],
@@ -252,7 +255,7 @@ class McpAdapter:
         method = payload.get("method")
         if not isinstance(method, str):
             return _rpc_error_result(request_id, -32600, "Invalid Request"), 200
-        if method.startswith("notifications/"):
+        if method.startswith("notifications/") or "id" not in payload:
             return None, 202
         try:
             result = await self._dispatch(
@@ -261,7 +264,7 @@ class McpAdapter:
         except _ProtocolError as error:
             return _rpc_error_result(request_id, error.code, error.message), 200
         except _ToolProblem as error:
-            result = _tool_problem_result(error)
+            result = _tool_problem_result(request_id, error)
             status = result.status_code if result.status_code in {401, 403, 429} else 200
             return result, status
         return _rpc_result(request_id, result), 200
@@ -273,6 +276,8 @@ class McpAdapter:
         params: Any,
         protocol_version: str | None,
     ) -> dict[str, Any]:
+        if protocol_version is not None and protocol_version not in SUPPORTED_PROTOCOL_VERSIONS:
+            raise _ProtocolError(-32602, "Unsupported MCP protocol version")
         if method == "initialize":
             return self._initialize(params)
         if method == "ping":
@@ -281,7 +286,6 @@ class McpAdapter:
             return {"tools": tool_definitions()}
         if method == "tools/call":
             return await self._tools_call(principal, params)
-        _ = protocol_version
         raise _ProtocolError(-32601, "Method not found")
 
     @staticmethod
@@ -289,9 +293,11 @@ class McpAdapter:
         requested = None
         if isinstance(params, Mapping) and isinstance(params.get("protocolVersion"), str):
             requested = params["protocolVersion"]
-        _ = requested
+        negotiated = (
+            requested if requested in SUPPORTED_PROTOCOL_VERSIONS else LATEST_PROTOCOL_VERSION
+        )
         return {
-            "protocolVersion": LATEST_PROTOCOL_VERSION,
+            "protocolVersion": negotiated,
             "capabilities": {"tools": {"listChanged": False}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
@@ -335,7 +341,7 @@ class McpAdapter:
         result = await self._contributor.list_chronicles_async(
             principal, _request("GET", "/api/v1/chronicles")
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=False)
 
     async def _tool_search_memories(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -352,7 +358,7 @@ class McpAdapter:
             chronicle_id,
             _request("GET", f"/api/v1/chronicles/{chronicle_id}/memories", query=query),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=False)
 
     async def _tool_get_memory(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -366,7 +372,7 @@ class McpAdapter:
             memory_id,
             _request("GET", f"/api/v1/chronicles/{chronicle_id}/memories/{memory_id}"),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=True)
 
     async def _tool_create_memory(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -403,7 +409,7 @@ class McpAdapter:
                 headers=headers,
             ),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=True)
 
     async def _tool_update_memory(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -443,7 +449,7 @@ class McpAdapter:
                 headers=headers,
             ),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=True)
 
     async def _tool_attach_media(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -493,7 +499,7 @@ class McpAdapter:
                 body,
             ),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=False)
 
     async def _tool_add_transcript(
         self, principal: AuthenticatedPrincipal, args: dict[str, Any]
@@ -505,6 +511,9 @@ class McpAdapter:
             "language",
             "durationSeconds",
             "source",
+            "mediaContentHash",
+            "sourceMediaHash",
+            "mediaVersion",
             "idempotencyKey",
             "confirm",
         }
@@ -528,7 +537,7 @@ class McpAdapter:
                 headers=_idempotency_headers(args),
             ),
         )
-        return _tool_result(result)
+        return _tool_result(result, include_etag=True)
 
 
 def _request(
@@ -579,7 +588,7 @@ def _idempotency_headers(args: Mapping[str, Any]) -> dict[str, str]:
     return {"Idempotency-Key": key.strip()}
 
 
-def _tool_result(result: BffResult) -> dict[str, Any]:
+def _tool_result(result: BffResult, *, include_etag: bool) -> dict[str, Any]:
     if result.status_code >= 400:
         detail = _detail_from_result(result)
         raise _ToolProblem(result.status_code, detail)
@@ -587,11 +596,26 @@ def _tool_result(result: BffResult) -> dict[str, Any]:
         data = json.loads(result.body) if result.body else {}
     except json.JSONDecodeError:
         data = result.body
+    if include_etag and isinstance(data, dict):
+        etag = _normalize_etag(result.headers.get("ETag"))
+        if etag:
+            data = {**data, "etag": etag}
     return {
         "content": [{"type": "text", "text": json.dumps(data, separators=(",", ":"))}],
         "structuredContent": data if isinstance(data, dict) else {"value": data},
         "isError": False,
     }
+
+
+def _normalize_etag(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    trimmed = raw.strip()
+    if trimmed.startswith("W/"):
+        trimmed = trimmed[2:].strip()
+    if len(trimmed) >= 2 and trimmed[0] == '"' and trimmed[-1] == '"':
+        trimmed = trimmed[1:-1]
+    return trimmed or None
 
 
 def _detail_from_result(result: BffResult) -> str:
@@ -621,7 +645,7 @@ def _rpc_error_result(request_id: Any, code: int, message: str) -> BffResult:
     )
 
 
-def _tool_problem_result(error: _ToolProblem) -> BffResult:
+def _tool_problem_result(request_id: Any, error: _ToolProblem) -> BffResult:
     if error.status in {401, 403, 429}:
         headers = (
             {"WWW-Authenticate": f'Bearer error="insufficient_scope", scope="{_MCP_SCOPES}"'}
@@ -629,24 +653,25 @@ def _tool_problem_result(error: _ToolProblem) -> BffResult:
             else {}
         )
         return _rpc_error_result_for_http(
+            request_id,
             error.status,
             -32001 if error.status in {401, 403} else -32002,
             error.detail,
             headers,
         )
     return _rpc_result(
-        None,
+        request_id,
         {"content": [{"type": "text", "text": error.detail}], "isError": True},
     )
 
 
 def _rpc_error_result_for_http(
-    status: int, code: int, message: str, headers: dict[str, str]
+    request_id: Any, status: int, code: int, message: str, headers: dict[str, str]
 ) -> BffResult:
     return BffResult(
         status,
         json.dumps(
-            {"jsonrpc": "2.0", "id": None, "error": {"code": code, "message": message}},
+            {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}},
             separators=(",", ":"),
         ),
         "application/json",

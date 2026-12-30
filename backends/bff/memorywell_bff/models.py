@@ -164,6 +164,10 @@ class MemoryCollectionQuery:
     since: datetime | None
     offset: int
     limit: int | None
+    search_text: str | None = None
+    tag_filter: str | None = None
+    date_from: datetime | None = None
+    date_to: datetime | None = None
 
 
 def parse_memory_filter_time(value: str) -> datetime | None:

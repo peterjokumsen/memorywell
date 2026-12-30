@@ -1,7 +1,17 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnChanges,
+  SimpleChanges,
+  computed,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatMenuModule } from '@angular/material/menu';
+import { resolveAuthenticatedMediaUrl } from '@memorywell/ts-lib-api-client';
 import type { Memory } from '@memorywell/ts-lib-domain';
 import { formatReadableDate } from '../utils/format-date';
 import { ContributorAvatarComponent } from './contributor-avatar.component';
@@ -37,7 +47,7 @@ import { StatusBadgeComponent } from './status-badge.component';
         </div>
       }
       <mat-card-content class="mw-memory-card__content">
-        @if (memory().photoUrl; as photoUrl) {
+        @if (photoSrc(); as photoUrl) {
           <img
             class="mw-memory-card__photo"
             [src]="photoUrl"
@@ -45,7 +55,7 @@ import { StatusBadgeComponent } from './status-badge.component';
             loading="lazy"
           />
         }
-        @if (memory().audioUrl; as audioUrl) {
+        @if (audioSrc(); as audioUrl) {
           <audio
             class="mw-memory-card__audio"
             controls
@@ -253,7 +263,7 @@ import { StatusBadgeComponent } from './status-badge.component';
     `,
   ],
 })
-export class MemoryCardComponent {
+export class MemoryCardComponent implements OnChanges {
   readonly memory = input.required<Memory>();
   readonly canTogglePrivacy = input<boolean>(false);
   readonly contentFirst = input<boolean>(false);
@@ -262,4 +272,35 @@ export class MemoryCardComponent {
   readonly togglePrivacy = output<Memory>();
 
   readonly formattedDate = computed(() => formatReadableDate(this.memory().date));
+  readonly photoSrc = signal<string | null>(null);
+  readonly audioSrc = signal<string | null>(null);
+  private photoLoadSequence = 0;
+  private audioLoadSequence = 0;
+
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['memory']) {
+      this.loadMedia();
+    }
+  }
+
+  private loadMedia(): void {
+    const memory = this.memory();
+    this.loadMediaUrl(memory.photoUrl, 'photo');
+    this.loadMediaUrl(memory.audioUrl, 'audio');
+  }
+
+  private loadMediaUrl(rawUrl: string | undefined, kind: 'photo' | 'audio'): void {
+    const sequence = kind === 'photo' ? ++this.photoLoadSequence : ++this.audioLoadSequence;
+    const target = kind === 'photo' ? this.photoSrc : this.audioSrc;
+    if (!rawUrl) {
+      target.set(null);
+      return;
+    }
+    void resolveAuthenticatedMediaUrl(rawUrl).then((resolved) => {
+      const current = kind === 'photo' ? this.photoLoadSequence : this.audioLoadSequence;
+      if (sequence === current) {
+        target.set(resolved);
+      }
+    });
+  }
 }

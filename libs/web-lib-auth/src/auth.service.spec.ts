@@ -507,6 +507,14 @@ describe('SessionContextService', () => {
   });
 });
 
+function encodeJwtSegment(value: unknown): string {
+  return btoa(JSON.stringify(value)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+function fakeIdToken(claims: Record<string, unknown>): string {
+  return `${encodeJwtSegment({ alg: 'RS256' })}.${encodeJwtSegment(claims)}.sig`;
+}
+
 describe('OIDC lifecycle in AuthService', () => {
   const runtimeConfig = {
     auth: {
@@ -615,7 +623,17 @@ describe('OIDC lifecycle in AuthService', () => {
       }
       if (url === discovery.token_endpoint) {
         return new Response(
-          JSON.stringify({ access_token: 'access-token', token_type: 'Bearer', expires_in: 600 }),
+          JSON.stringify({
+            access_token: 'access-token',
+            id_token: fakeIdToken({
+              iss: discovery.issuer,
+              aud: 'spa-client',
+              nonce: 'nonce-1',
+              exp: Math.floor(Date.now() / 1000) + 300,
+            }),
+            token_type: 'Bearer',
+            expires_in: 600,
+          }),
           { status: 200 },
         );
       }
@@ -771,7 +789,17 @@ describe('Direct OIDC and API runtime configuration', () => {
       }
       if (url === discovery.token_endpoint) {
         return new Response(
-          JSON.stringify({ access_token: 'access-token', token_type: 'Bearer', expires_in: 600 }),
+          JSON.stringify({
+            access_token: 'access-token',
+            id_token: fakeIdToken({
+              iss: discovery.issuer,
+              aud: 'spa-client',
+              nonce: 'nonce-1',
+              exp: Math.floor(Date.now() / 1000) + 300,
+            }),
+            token_type: 'Bearer',
+            expires_in: 600,
+          }),
           { status: 200 },
         );
       }

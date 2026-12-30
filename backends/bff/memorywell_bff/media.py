@@ -13,6 +13,7 @@ from .authorization import BffAuthorizationService
 from .models import BffResult, is_deleted, read_string
 
 _NOT_FOUND = "Not found"
+_INVALID_MEDIA_RANGE = "Invalid media range"
 
 
 class BffMediaService:
@@ -31,6 +32,7 @@ class BffMediaService:
         principal: AuthenticatedPrincipal | None,
         memory_id: str,
         query: Mapping[str, str],
+        range_header: str | None = None,
     ) -> BffResult:
         if principal is None:
             return _error(401, "Unauthorized")
@@ -52,15 +54,15 @@ class BffMediaService:
         data = await self._media_storage.read_media_async(container, blob_name)
         if data is None:
             return _error(404, _NOT_FOUND)
-        return BffResult.binary(
-            200,
-            data,
-            content_type,
-            headers={
-                "Cache-Control": "private, max-age=300",
-                "X-Content-Type-Options": "nosniff",
-            },
-        )
+        headers = {
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": "bytes",
+            "Vary": "Authorization",
+        }
+        if range_header:
+            return _range_result(data, content_type, range_header, headers)
+        return BffResult.binary(200, data, content_type, headers=headers)
 
     @staticmethod
     def _select_media(
@@ -116,6 +118,42 @@ def _original(media: Mapping[str, Any], default_type: str) -> tuple[str, str, st
         return _error(404, _NOT_FOUND)
     content_type = read_string(media, "contentType") or default_type
     return (container, blob_name, content_type)
+
+
+def _range_result(
+    data: bytes, content_type: str, range_header: str, headers: dict[str, str]
+) -> BffResult:
+    raw = range_header.strip()
+    if not raw.lower().startswith("bytes=") or "," in raw:
+        return _error(416, _INVALID_MEDIA_RANGE)
+    start_raw, _, end_raw = raw[6:].partition("-")
+    total = len(data)
+    try:
+        if not start_raw.strip():
+            suffix = int(end_raw.strip())
+            if suffix <= 0:
+                raise ValueError
+            start = max(0, total - suffix)
+            end = total - 1
+        else:
+            start = int(start_raw.strip())
+            end = int(end_raw.strip()) if end_raw.strip() else total - 1
+    except ValueError:
+        return _error(416, _INVALID_MEDIA_RANGE)
+    if start < 0 or end < start or start >= total:
+        return _error(416, _INVALID_MEDIA_RANGE)
+    end = min(end, total - 1)
+    chunk = data[start : end + 1]
+    return BffResult.binary(
+        206,
+        chunk,
+        content_type,
+        headers={
+            **headers,
+            "Content-Range": f"bytes {start}-{end}/{total}",
+            "Content-Length": str(len(chunk)),
+        },
+    )
 
 
 def _error(status: int, detail: str) -> BffResult:

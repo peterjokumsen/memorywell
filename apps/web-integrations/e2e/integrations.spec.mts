@@ -14,6 +14,7 @@ test.describe('contributor integration management', () => {
           json: {
             grants,
             availableScopes: ['memory.read', 'memory.write', 'media.read'],
+            availableClients: ['ai-client-1'],
           },
         });
       }
@@ -59,9 +60,8 @@ test.describe('contributor integration management', () => {
     await page.goto('/integrations');
     await expect(page.getByRole('heading', { name: 'Connect your AI' })).toBeVisible();
     await page.getByRole('checkbox', { name: /Read memories/ }).check();
-    await page.getByLabel('Client name (optional)').fill('My AI');
     await page.getByRole('button', { name: 'Connect AI' }).click();
-    await expect(page.getByText('My AI')).toBeVisible();
+    await expect(page.getByText('Verified client: ai-client-1')).toBeVisible();
     await expect(page.getByText('AI connection granted')).toBeVisible();
     await page.getByRole('button', { name: /Revoke AI connection/ }).click();
     await expect(page.getByText('AI connection revoked')).toBeVisible();

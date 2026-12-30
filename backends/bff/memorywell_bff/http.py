@@ -87,6 +87,9 @@ class BffCorsPolicy:
             return False
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Access-Control-Expose-Headers"] = (
+            "ETag, X-Request-Id, Retry-After, Content-Type, Content-Range, Accept-Ranges"
+        )
         if method.lower() == "options":
             response.headers["Access-Control-Allow-Methods"] = (
                 "GET, POST, PUT, PATCH, DELETE, OPTIONS"
@@ -276,7 +279,9 @@ class BffHandlers:
         if self.media is None:
             result = BffResult.text(503, "Media retrieval is not configured")
         else:
-            result = await self.media.get_async(principal, memory_id, request.query())
+            result = await self.media.get_async(
+                principal, memory_id, request.query(), request.header("Range")
+            )
         return self.response_for(request, result)
 
     async def memories_record(self, request: BffHttpRequest) -> BffHttpResponse:

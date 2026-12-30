@@ -316,13 +316,28 @@ async def test_replay_reauthorizes_and_transcript_replay_finds_transcript() -> N
     )
     assert created.status_code == 201
     memory = json.loads(created.text)
+    import hashlib
+
+    media_hash = hashlib.sha256(b"voice").hexdigest()
+    memory_doc = await store.find_async("memories", memory["id"], "c1")
+    assert memory_doc is not None
+    memory_doc["audioMedia"] = {
+        "container": "voice-notes",
+        "blobName": f"{memory['id']}/{media_hash}.mp3",
+        "contentType": "audio/mpeg",
+        "contentHash": media_hash,
+    }
+    await store.upsert_async("memories", memory_doc)
     transcript_path = f"{path}/{memory['id']}/transcript"
+    transcript_body = json.dumps(
+        {"text": "Optional transcript", "mediaContentHash": media_hash}
+    ).encode()
     transcript = await app.handlers.contributor_memory_transcript(
         BffHttpRequest(
             "POST",
             transcript_path,
             bearer(token(), **{"Idempotency-Key": "transcript-replay-1"}),
-            b'{"text":"Optional transcript"}',
+            transcript_body,
         )
     )
     assert transcript.status_code == 201
@@ -332,7 +347,7 @@ async def test_replay_reauthorizes_and_transcript_replay_finds_transcript() -> N
             "POST",
             transcript_path,
             bearer(token(), **{"Idempotency-Key": "transcript-replay-1"}),
-            b'{"text":"Optional transcript"}',
+            transcript_body,
         )
     )
     assert transcript_replay.status_code == 201
@@ -359,7 +374,7 @@ async def test_replay_reauthorizes_and_transcript_replay_finds_transcript() -> N
             "POST",
             transcript_path,
             bearer(token(), **{"Idempotency-Key": "transcript-replay-1"}),
-            b'{"text":"Optional transcript"}',
+            transcript_body,
         )
     )
     assert revoked_replay.status_code == 403
@@ -905,14 +920,10 @@ async def test_stale_pending_and_upload_authorization_coverage() -> None:
     ).status_code == 404
     observer = AuthenticatedPrincipal("subject-3", "Olive", ISSUER, client_id="ai-client-1")
     assert (await contributor._replay_media(observer, {}, context, "c1", "m1")).status_code == 403
-    transcript_body, _ = await contributor._replay_stored_resource(
-        principal, context, "c1", "transcript", "t1"
-    )
-    assert transcript_body["id"] == "t1"
+    missing_transcript_memory = await contributor._replay_transcript(principal, context, "c1", "t1")
+    assert missing_transcript_memory.status_code == 409
     full_contributor = AuthenticatedPrincipal("subject-2", "Sam", ISSUER, client_id="ai-client-1")
-    denied_transcript = await contributor._replay_stored_resource(
-        full_contributor, context, "c1", "transcript", "t2"
-    )
+    denied_transcript = await contributor._replay_transcript(full_contributor, context, "c1", "t2")
     assert denied_transcript.status_code == 403
 
     await add_grant(store, subject="subject-2", scopes=ALL_API_SCOPES, grant_id="grant-2")

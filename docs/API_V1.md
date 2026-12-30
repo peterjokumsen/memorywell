@@ -11,8 +11,12 @@ Every request requires a delegated Entra External ID access token in
 `Authorization: Bearer <token>` whose issuer/audience/signature/expiry and
 delegated scopes are verified server-side (see
 [`AUTH_IDENTITY.md`](AUTH_IDENTITY.md)). The token must include the operation's
-scope and the user must have an active, unexpired, unrevoked chronicle-scoped
-grant containing that scope and live household membership.
+scope, its verified OAuth client identifier (`azp`/`appid`) must match an
+active, unexpired, unrevoked chronicle-scoped grant containing that scope, and
+the caller must retain live household membership/role. Grantee browser consent
+may target only a configured client identifier (or bind to the verified browser
+client); unbound legacy grants are rejected. Revoking one client grant never
+affects another client's independent grant.
 
 | Scope              | Operations                                                                |
 | ------------------ | ------------------------------------------------------------------------- |
@@ -32,31 +36,45 @@ at `GET/POST /api/v1/grants` and `POST /api/v1/grants/{id}/revoke`.
 
 ## Endpoints
 
-| Method  | Path                                                        | Notes                                                                                                                                                                                    |
-| ------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`   | `/api/v1/chronicles`                                        | Chronicles with an active `memory.read` grant and live membership.                                                                                                                       |
-| `GET`   | `/api/v1/chronicles/{chronicleId}/memories`                 | Search/list with `q` (text), `tag`, `from`/`to` (`YYYY-MM-DD`), `limit` (1–100, default 20), `offset` (≤100000). Returns `{items, limit, offset, hasMore, total}`.                       |
-| `POST`  | `/api/v1/chronicles/{chronicleId}/memories`                 | Create memory: `text` (required, ≤10000), optional `date` (`YYYY-MM-DD`), `topic` (≤100), `milestone` (≤200), `tags` (≤20 unique, each ≤40), `isPrivate` (Owner only).                   |
-| `GET`   | `/api/v1/chronicles/{chronicleId}/memories/{id}`            | Visible memory; response includes `ETag`.                                                                                                                                                |
-| `PATCH` | `/api/v1/chronicles/{chronicleId}/memories/{id}`            | Requires `If-Match: "<etag>"` (`428` if absent, `412` if stale, `409` on concurrent write conflict). Partial update of the create fields.                                                |
-| `POST`  | `/api/v1/chronicles/{chronicleId}/memories/{id}/media`      | Authorized multipart media attach (`file`, `chronicle_id`, `memory_id` matching path; 10 MiB limit; validated photo/audio). Returns stored metadata (`status=stored`, no transcription). |
-| `GET`   | `/api/v1/chronicles/{chronicleId}/memories/{id}/media`      | Streaming private media retrieval (`kind=photo                                                                                                                                           | voice`, `variant=display | thumbnail | original` where applicable) after membership/privacy checks. |
-| `POST`  | `/api/v1/chronicles/{chronicleId}/memories/{id}/transcript` | Optional transcript submission: `text` (required ≤50000), optional `language`, `durationSeconds`, `source`. Content-deterministic deduplication.                                         |
+| Method  | Path                                                        | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET`   | `/api/v1/chronicles`                                        | Chronicles with an active `memory.read` grant and live membership.                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET`   | `/api/v1/chronicles/{chronicleId}/memories`                 | Search/list with `q` (text), `tag`, `from`/`to` (`YYYY-MM-DD`), `limit` (1–100, default 20), `offset` (≤100000). Returns `{items, limit, offset, hasMore, total}`.                                                                                                                                                                                                                                                                   |
+| `POST`  | `/api/v1/chronicles/{chronicleId}/memories`                 | Create memory: `text` (required, ≤10000), optional `date` (`YYYY-MM-DD`), `topic` (≤100), `milestone` (≤200), `tags` (≤20 unique, each ≤40), `isPrivate` (Owner only).                                                                                                                                                                                                                                                               |
+| `GET`   | `/api/v1/chronicles/{chronicleId}/memories/{id}`            | Visible memory; response includes `ETag`.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `PATCH` | `/api/v1/chronicles/{chronicleId}/memories/{id}`            | Requires `If-Match: "<etag>"` (`428` if absent, `412` if stale, `409` on concurrent write conflict). Partial update of the create fields.                                                                                                                                                                                                                                                                                            |
+| `POST`  | `/api/v1/chronicles/{chronicleId}/memories/{id}/media`      | Authorized multipart media attach (`file`, `chronicle_id`, `memory_id` matching path; 10 MiB limit; validated photo/audio). Requires both `media.write` and `memory.write` scopes/grants plus write authorization on the target memory before upload and during conditional retries. Returns stored metadata (`status=stored`, no transcription).                                                                                    |
+| `GET`   | `/api/v1/chronicles/{chronicleId}/memories/{id}/media`      | Streaming private media retrieval (`kind=photo                                                                                                                                                                                                                                                                                                                                                                                       | voice`, `variant=display | thumbnail | original`where applicable) after membership/privacy checks; supports`Range`bytes and exposes`Accept-Ranges`/`Content-Range`. |
+| `POST`  | `/api/v1/chronicles/{chronicleId}/memories/{id}/transcript` | Optional transcript submission: `text` (required ≤50000), `mediaContentHash` (required SHA-256 of the memory's current audio media; `sourceMediaHash` accepted alias), optional `mediaVersion` (current memory ETag or media hash), `memoryId` (must match path), `language`, `durationSeconds`, `source`. Rejects missing/wrong/stale source media and cross-resource payloads; records provenance without automatic transcription. |
 
 ## Idempotency, bounds and audit
 
-- Mutations accept `Idempotency-Key` (`A-Za-z0-9._:-`, max 128 chars). Replays
-  return the original result without repeating the mutation; reusing a key with
-  a different request returns `409`. Pending concurrent replay returns `409`.
+- Responses use explicit allowlisted DTOs for memories, transcripts, chronicles
+  and grants; raw Cosmos documents/internal fields such as `_etag` are never
+  exposed in JSON (concurrency version is returned only as the `ETag` header).
+- Search/list pushes visibility, text/tag/date filters, ordering and
+  `offset`/`limit` into partition-aware bounded store queries instead of
+  materializing a whole chronicle before paging. `count` uses the same filter
+  conditions; response items use DTOs.
+- Mutations accept `Idempotency-Key` (`A-Za-z0-9._:-`, max 128 chars) scoped to
+  the principal and verified client. Replays first re-authorize the live grant,
+  membership and resource (privacy/deleted/role state), bind the stored
+  operation/resource type/version and return the correct memory, transcript or
+  media result. Reusing a key with a different request returns `409`. Pending
+  concurrent replay returns `409`; stale pending records can be recovered and
+  retried safely without duplicate or overwritten data.
 - Requests may include `X-Request-Id` (safe identifier pattern); every response
   echoes a validated/generated `X-Request-Id`.
-- Per-principal rate limiting returns `429` with `Retry-After`; request bodies
-  and query parameters are bounded; malformed/unknown fields return `400`/`422`.
+- Per-principal/client rate limiting uses CAS-protected counters in the
+  Cosmos/in-memory `rateLimits` container (compatible with scale-to-zero and no
+  paid service) and returns `429` with `Retry-After`. Request bodies and query
+  parameters are bounded; malformed/unknown fields return `400`/`422`.
 - Every authenticated operation appends an `auditEvents` record containing
   actor, integration client, operation, resource IDs, household/chronicle,
   result/status, request ID and timestamp. Audit records never include access
   tokens, credentials or private memory text. Mutation success is not reported
-  if durable audit persistence fails.
+  if durable audit persistence fails; a durable mutation keeps its completed
+  idempotency record so retry replays safely and records the audit.
 - There are no delete, admin, membership, grant-creation-from-API or inference
   endpoints. External AI providers bill contributors directly.
 

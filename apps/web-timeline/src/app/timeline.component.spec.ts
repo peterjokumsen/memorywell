@@ -44,6 +44,7 @@ describe('TimelineComponent', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   async function setRole(role: Role): Promise<void> {
@@ -277,7 +278,7 @@ describe('TimelineComponent', () => {
     expect(comp.error()).not.toMatch(/BFF request failed|404|\/api\//);
   });
 
-  it('renders authorized photo and voice media elements in timeline cards', async () => {
+  it('resolves authorized photo and voice media through authenticated API fetches', async () => {
     vi.spyOn(defaultBffClient, 'listMemories').mockResolvedValue([
       memory({
         id: 'm-photo',
@@ -289,22 +290,42 @@ describe('TimelineComponent', () => {
         audioUrl: '/api/media/m-voice?kind=voice',
       }),
     ]);
+    let objectUrlCount = 0;
+    const urlRuntime = URL as unknown as {
+      createObjectURL: () => string;
+      revokeObjectURL: () => void;
+    };
+    urlRuntime.createObjectURL = vi.fn(() => `blob:memorywell-${++objectUrlCount}`);
+    urlRuntime.revokeObjectURL = vi.fn();
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        new Response(new Blob(['media']), {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
     await setRole('Owner');
     setChronicle();
     fixture.detectChanges();
     await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     fixture.detectChanges();
 
     const photo = fixture.nativeElement.querySelector(
       'img.mw-memory-card__photo',
     ) as HTMLImageElement;
-    expect(photo.getAttribute('src')).toBe('/api/media/m-photo?kind=photo&variant=display');
+    expect(photo.getAttribute('src')).toMatch(/^blob:memorywell-/);
+    expect(photo.getAttribute('src')).not.toContain('token');
     expect(photo.getAttribute('alt')).toContain('Nana');
     const audio = fixture.nativeElement.querySelector(
       'audio.mw-memory-card__audio',
     ) as HTMLAudioElement;
-    expect(audio.getAttribute('src')).toBe('/api/media/m-voice?kind=voice');
+    expect(audio.getAttribute('src')).toMatch(/^blob:memorywell-/);
     expect(audio.getAttribute('controls')).not.toBeNull();
+    const requested = fetchMock.mock.calls.map(([input]) => String(input));
+    expect(requested).toContain('/api/media/m-photo?kind=photo&variant=display');
+    expect(requested).toContain('/api/media/m-voice?kind=voice');
   });
 
   it('lets owners toggle memory privacy and reports update failures without hiding the timeline', async () => {

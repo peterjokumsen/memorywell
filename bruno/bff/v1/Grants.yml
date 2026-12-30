@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: '{{bff_url}}/api/v1/grants'
+  url: '{{bff_url}}/api/v1/grants?includeRevoked=true'
   auth: bearer
 
 auth:

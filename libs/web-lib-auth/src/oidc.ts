@@ -102,6 +102,24 @@ export function discoveryUrlFor(config: OidcConfig): string {
   return config.discoveryUrl ?? `${config.authority}/.well-known/openid-configuration`;
 }
 
+function normalizedIssuer(value: string): string {
+  let trimmed = value.trim();
+  while (trimmed.endsWith('/')) {
+    trimmed = trimmed.slice(0, -1);
+  }
+  return trimmed;
+}
+
+function isSecureEndpoint(value: string | undefined): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export async function loadDiscovery(
   config: OidcConfig,
   fetchImpl: typeof fetch = fetch,
@@ -115,9 +133,20 @@ export async function loadDiscovery(
   if (
     typeof raw.authorization_endpoint !== 'string' ||
     typeof raw.token_endpoint !== 'string' ||
-    typeof raw.issuer !== 'string'
+    typeof raw.issuer !== 'string' ||
+    !isSecureEndpoint(raw.authorization_endpoint) ||
+    !isSecureEndpoint(raw.token_endpoint)
   ) {
     throw new TypeError('OIDC discovery metadata is incomplete');
+  }
+  if (normalizedIssuer(raw.issuer) !== normalizedIssuer(config.authority)) {
+    throw new Error('OIDC discovery issuer mismatch');
+  }
+  if (raw.end_session_endpoint !== undefined && !isSecureEndpoint(raw.end_session_endpoint)) {
+    throw new TypeError('OIDC discovery logout endpoint is invalid');
+  }
+  if (raw.jwks_uri !== undefined && !isSecureEndpoint(raw.jwks_uri)) {
+    throw new TypeError('OIDC discovery JWKS endpoint is invalid');
   }
   return {
     authorization_endpoint: raw.authorization_endpoint,
@@ -216,19 +245,30 @@ export function validateIdTokenClaims(
   idToken: string | undefined,
   expected: { nonce: string; issuer: string; clientId: string },
 ): boolean {
-  if (!idToken) return true;
+  if (!idToken) return false;
   const claims = decodeJwtPayload(idToken);
   if (!claims) return false;
   const audience = claims['aud'];
   const audienceMatches = Array.isArray(audience)
     ? audience.includes(expected.clientId)
     : audience === expected.clientId;
+  const authorizedParty = claims['azp'];
+  const partyMatches =
+    authorizedParty === undefined ||
+    (typeof authorizedParty === 'string' && authorizedParty === expected.clientId);
+  const now = Math.floor(Date.now() / 1000);
   const expires = typeof claims['exp'] === 'number' ? claims['exp'] : 0;
+  const notBefore = typeof claims['nbf'] === 'number' ? claims['nbf'] : 0;
+  const issuedAt = typeof claims['iat'] === 'number' ? claims['iat'] : 0;
   return (
-    claims['iss'] === expected.issuer &&
+    typeof claims['iss'] === 'string' &&
+    normalizedIssuer(claims['iss']) === normalizedIssuer(expected.issuer) &&
     audienceMatches &&
+    partyMatches &&
     claims['nonce'] === expected.nonce &&
-    expires > Math.floor(Date.now() / 1000)
+    expires > now &&
+    notBefore <= now + 60 &&
+    issuedAt <= now + 60
   );
 }
 
@@ -239,6 +279,12 @@ export async function exchangeAuthorizationCode(
   pending: PendingAuthorization,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OidcTokens> {
+  if (
+    normalizedIssuer(discovery.issuer) !== normalizedIssuer(config.authority) ||
+    normalizedIssuer(pending.issuer) !== normalizedIssuer(discovery.issuer)
+  ) {
+    throw new Error('OIDC issuer mismatch');
+  }
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: config.clientId,
@@ -263,10 +309,12 @@ export async function exchangeAuthorizationCode(
   if (tokenType.toLowerCase() !== 'bearer') throw new Error('Unsupported token type');
   const expiresIn = typeof payload['expires_in'] === 'number' ? payload['expires_in'] : 3600;
   const idToken = typeof payload['id_token'] === 'string' ? payload['id_token'] : undefined;
+  const expectsIdToken = config.scopes.includes('openid') || idToken !== undefined;
   if (
+    expectsIdToken &&
     !validateIdTokenClaims(idToken, {
       nonce: pending.nonce,
-      issuer: pending.issuer,
+      issuer: discovery.issuer,
       clientId: config.clientId,
     })
   ) {
@@ -291,9 +339,11 @@ export function readTokens(): OidcTokens | null {
     const parsed = JSON.parse(raw) as Partial<OidcTokens>;
     if (
       typeof parsed.accessToken !== 'string' ||
+      !parsed.accessToken ||
       typeof parsed.expiresAt !== 'number' ||
       parsed.expiresAt <= Date.now()
     ) {
+      clearTokens();
       return null;
     }
     return {

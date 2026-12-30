@@ -1915,7 +1915,13 @@ export interface paths {
                     headers: {
                         [name: string]: unknown;
                     };
-                    content?: never;
+                    content: {
+                        "application/json": {
+                            grants: components["schemas"]["IntegrationGrant"][];
+                            availableScopes: string[];
+                            availableClients?: string[];
+                        };
+                    };
                 };
                 /** @description Unauthorized */
                 401: {
@@ -2611,6 +2617,10 @@ export interface paths {
                         language?: string;
                         durationSeconds?: number;
                         source?: string;
+                        memoryId?: string;
+                        mediaContentHash: string;
+                        sourceMediaHash?: string;
+                        mediaVersion?: string;
                     };
                 };
             };
@@ -2638,6 +2648,13 @@ export interface paths {
                 };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Conflict */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3393,6 +3410,23 @@ export interface components {
                 role: string;
             }[];
             canInitializeHousehold: boolean;
+        };
+        IntegrationGrant: {
+            id: string;
+            userId?: string;
+            identityProvider?: string;
+            householdId: string;
+            chronicleId: string;
+            scopes: string[];
+            clientId: string;
+            /** @enum {string} */
+            status: "active" | "revoked";
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            revokedAt?: string | null;
+            /** Format: date-time */
+            expiresAt?: string | null;
         };
     };
     responses: never;

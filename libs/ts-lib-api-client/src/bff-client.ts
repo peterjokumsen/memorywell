@@ -51,6 +51,7 @@ export interface IntegrationGrant {
 export interface IntegrationGrantList {
   grants: IntegrationGrant[];
   availableScopes: string[];
+  availableClients?: string[];
 }
 
 function buildQuery(params?: Record<string, string>): string {

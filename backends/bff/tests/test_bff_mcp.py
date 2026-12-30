@@ -201,6 +201,21 @@ async def test_mcp_authentication_scope_and_revoked_grant_boundaries() -> None:
     assert await store.list_async("memories", {"chronicleId": "c1"}) == []
 
 
+_AUDIO_HASH = "b" * 64
+
+
+async def _set_audio_media(store: InMemoryBffCosmosStore, memory_id: str, media_hash: str) -> None:
+    memory_doc = await store.find_async("memories", memory_id, "c1")
+    assert memory_doc is not None
+    memory_doc["audioMedia"] = {
+        "container": "voice-notes",
+        "blobName": f"{memory_id}/{media_hash}.mp3",
+        "contentType": "audio/mpeg",
+        "contentHash": media_hash,
+    }
+    await store.upsert_async("memories", memory_doc)
+
+
 async def test_mcp_tools_enforce_confirmation_idempotency_audit_and_prompt_injection() -> None:
     store = InMemoryBffCosmosStore()
     await seed(store)
@@ -282,6 +297,7 @@ async def test_mcp_tools_enforce_confirmation_idempotency_audit_and_prompt_injec
         )
     )
     assert json.loads(updated.text)["result"]["structuredContent"]["text"] == "Edited via MCP"
+    await _set_audio_media(store, memory["id"], _AUDIO_HASH)
     transcript = await app.handlers.mcp_handler(
         tool_call(
             token(),
@@ -290,6 +306,7 @@ async def test_mcp_tools_enforce_confirmation_idempotency_audit_and_prompt_injec
                 "chronicleId": "c1",
                 "memoryId": memory["id"],
                 "text": "Authorized transcript",
+                "mediaContentHash": _AUDIO_HASH,
                 "confirm": True,
             },
         )

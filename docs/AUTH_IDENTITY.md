@@ -8,17 +8,18 @@ are committed; configure each environment separately.
 
 Set these non-secret values through deployment app settings/environment:
 
-| Variable                      | Purpose                                                                                               |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `ENTRA_EXTERNAL_ID_ISSUER`    | Exact External ID v2 issuer, e.g. `https://<tenant>.ciamlogin.com/<tenant-id>/v2.0`                   |
-| `ENTRA_API_CLIENT_ID`         | API audience (API app registration client ID / App ID URI audience)                                   |
-| `ENTRA_SPA_CLIENT_ID`         | Public SPA app registration client ID (browser Authorization Code + PKCE; no secret)                  |
-| `ENTRA_TENANT_ID`             | Expected tenant ID (validated against `tid`)                                                          |
-| `ENTRA_JWKS_URI`              | Optional explicit JWKS URI; otherwise discovered from `<issuer>/.well-known/openid-configuration`     |
-| `ENTRA_DISCOVERY_URL`         | Optional explicit OIDC discovery URL                                                                  |
-| `INTEGRATION_ALLOWED_SCOPES`  | Optional comma-separated subset of `memory.read,memory.write,media.read,media.write,transcript.write` |
-| `CORS_ALLOWED_ORIGINS`        | Explicit browser origins allowed to call the API directly (never `*`)                                 |
-| `DEV_SYNTHETIC_USERS_ENABLED` | Dev-only synthetic-header mode; rejected/ignored outside dev                                          |
+| Variable                         | Purpose                                                                                               |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `ENTRA_EXTERNAL_ID_ISSUER`       | Exact External ID v2 issuer, e.g. `https://<tenant>.ciamlogin.com/<tenant-id>/v2.0`                   |
+| `ENTRA_API_CLIENT_ID`            | API audience (API app registration client ID / App ID URI audience)                                   |
+| `ENTRA_SPA_CLIENT_ID`            | Public SPA app registration client ID (browser Authorization Code + PKCE; no secret)                  |
+| `ENTRA_TENANT_ID`                | Expected tenant ID (validated against `tid`)                                                          |
+| `ENTRA_JWKS_URI`                 | Optional explicit JWKS URI; otherwise discovered from `<issuer>/.well-known/openid-configuration`     |
+| `ENTRA_DISCOVERY_URL`            | Optional explicit OIDC discovery URL                                                                  |
+| `INTEGRATION_ALLOWED_SCOPES`     | Optional comma-separated subset of `memory.read,memory.write,media.read,media.write,transcript.write` |
+| `INTEGRATION_ALLOWED_CLIENT_IDS` | Optional comma-separated public OAuth client IDs permitted as explicit grant targets                  |
+| `CORS_ALLOWED_ORIGINS`           | Explicit browser origins allowed to call the API directly (never `*`)                                 |
+| `DEV_SYNTHETIC_USERS_ENABLED`    | Dev-only synthetic-header mode; rejected/ignored outside dev                                          |
 
 Production endpoints verify `Authorization: Bearer <access token>` with PyJWT
 and provider JWKS: RS256 signature, issuer, audience, tenant, expiry, `sub` and
@@ -27,6 +28,28 @@ roles-only), wrong tenant/issuer/audience, expired tokens and spoofed
 `x-ms-client-principal` headers are rejected. Verified identity is keyed by the
 stable `(iss, sub)` pair stored as `(identityProvider, userId)`; Cosmos
 membership remains authoritative on every request.
+
+Every grant records the verified token client identifier (`azp`, falling back
+to `appid`) in addition to `(iss, sub)`, household and chronicle. Authorization
+requires an active, unexpired, unrevoked grant whose client identifier matches
+the caller token, whose scope is allowed by current configuration, present in
+the token's delegated scopes and present in the grant. Legacy or unbound grants
+without a matching client identifier are rejected and must be re-consented;
+they are never silently widened. Revoking one client grant does not revoke or
+bypass another client grant.
+
+## Browser OIDC implementation decision
+
+The SPA uses a small standards-compliant OIDC authorization-code + PKCE (S256)
+implementation in `libs/web-lib-auth` rather than adding a large browser SDK
+dependency. It validates discovery issuer/HTTPS endpoints against the configured
+authority, stores state/nonce/PKCE verifier only in session storage for the
+pending redirect, validates ID token issuer/audience/authorized party/nonce/
+expiry/not-before/issued-at, requires an ID token when `openid` is requested,
+exchanges the code without a client secret, and fails closed on missing/expired
+tokens, mismatched state/issuer or provider errors. Logout clears local tokens
+and cached media object URLs before redirecting to the provider end-session
+endpoint. Live tenant compatibility remains owner-gated.
 
 ## Browser OIDC
 
@@ -78,11 +101,13 @@ Tokens are never logged or persisted outside the browser session store.
    optional explicit publish overrides; keep environment identifiers isolated.
    The publish step generates the browser runtime config and fails closed when
    config is missing or invalid.
-4. Contributors consent in the web UI by choosing a chronicle and least-privilege
-   scopes. Grants are stored in `integrationGrants`, listed and revoked through
-   `/api/v1/grants`; external clients cannot create/revoke grants and receive
-   only `memory.read`, `memory.write`, `media.read`, `media.write` or
-   `transcript.write` over the granted chronicle. No delete/admin scope exists.
+4. Contributors consent in the web UI by choosing a chronicle, a configured
+   verified integration client (or the verified browser client when no extra
+   client is configured) and least-privilege scopes. Grants are stored in
+   `integrationGrants`, listed and revoked through `/api/v1/grants`; external
+   clients cannot create/revoke grants and receive only `memory.read`,
+   `memory.write`, `media.read`, `media.write` or `transcript.write` over the
+   granted chronicle. No delete/admin scope exists.
 5. Revocation/expiry takes effect on the next request; live membership and
    privacy visibility are re-checked each time.
 

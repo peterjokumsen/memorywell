@@ -520,7 +520,30 @@ async def test_media_and_transcript_endpoints_validate_grants_and_idempotency() 
     )
     assert downloaded.status_code == 200
     assert downloaded.headers["Content-Type"] == "image/jpeg"
-    transcript_body = {"text": "Optional transcript", "language": "en", "durationSeconds": 12}
+    audio_content_type, audio_body = await multipart(
+        [
+            ("chronicle_id", "c1"),
+            ("memory_id", memory["id"]),
+            ("kind", "voice"),
+            ("file", ("voice.mp3", "audio/mpeg", b"ID3" + b"\x00" * 32)),
+        ]
+    )
+    audio_uploaded = await app.handlers.contributor_memory_media(
+        BffHttpRequest(
+            "POST",
+            f"https://api.test/api/v1/chronicles/c1/memories/{memory['id']}/media",
+            bearer(token(), **{"Content-Type": audio_content_type}),
+            audio_body,
+        )
+    )
+    assert audio_uploaded.status_code == 200
+    media_hash = json.loads(audio_uploaded.text)["content_hash"]
+    transcript_body = {
+        "text": "Optional transcript",
+        "language": "en",
+        "durationSeconds": 12,
+        "mediaContentHash": media_hash,
+    }
     transcript = await app.handlers.contributor_memory_transcript(
         BffHttpRequest(
             "POST",
@@ -549,7 +572,7 @@ async def test_media_and_transcript_endpoints_validate_grants_and_idempotency() 
             "POST",
             f"https://api.test/api/v1/chronicles/c1/memories/{memory['id']}/transcript",
             bearer(token(), **{"Content-Type": "application/json"}),
-            json.dumps({"text": "x" * 50001}).encode(),
+            json.dumps({"text": "x" * 50001, "mediaContentHash": media_hash}).encode(),
         )
     )
     assert export.status_code == 422
@@ -838,13 +861,23 @@ async def test_contributor_media_and_transcript_error_branches() -> None:
     )
     assert read_media_denied.status_code == 403
     transcript_path = f"https://api.test/api/v1/chronicles/c1/memories/{memory['id']}/transcript"
+    media_hash = "a" * 64
+    memory_doc = await store.find_async("memories", memory["id"], "c1")
+    assert memory_doc is not None
+    memory_doc["audioMedia"] = {
+        "container": "voice-notes",
+        "blobName": f"{memory['id']}/{media_hash}.mp3",
+        "contentType": "audio/mpeg",
+        "contentHash": media_hash,
+    }
+    await store.upsert_async("memories", memory_doc)
     for payload, expected in (
-        ({"text": "ok", "language": ""}, 422),
-        ({"text": "ok", "source": ""}, 422),
-        ({"text": "ok", "durationSeconds": True}, 422),
-        ({"text": "ok", "durationSeconds": -1}, 422),
-        ({"text": "ok", "durationSeconds": 999999}, 422),
-        ({"text": "ok", "unknown": 1}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "language": ""}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "source": ""}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "durationSeconds": True}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "durationSeconds": -1}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "durationSeconds": 999999}, 422),
+        ({"text": "ok", "mediaContentHash": media_hash, "unknown": 1}, 422),
     ):
         result = await app.handlers.contributor_memory_transcript(
             BffHttpRequest("POST", transcript_path, bearer(token()), json.dumps(payload).encode())
@@ -855,7 +888,7 @@ async def test_contributor_media_and_transcript_error_branches() -> None:
             "POST",
             "https://api.test/api/v1/chronicles/c1/memories/missing/transcript",
             bearer(token()),
-            b'{"text":"ok"}',
+            json.dumps({"text": "ok", "mediaContentHash": media_hash}).encode(),
         )
     )
     assert missing_transcript.status_code == 404

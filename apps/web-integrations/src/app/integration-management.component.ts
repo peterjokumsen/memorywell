@@ -105,11 +105,25 @@ const SCOPE_LABELS: Record<string, string> = {
                 }
               </mat-select>
             </mat-form-field>
-            <mat-form-field appearance="outline">
-              <mat-label>Client name (optional)</mat-label>
-              <input matInput name="clientId" [(ngModel)]="clientId" autocomplete="off" />
-              <mat-hint>Helps you recognise which AI client uses this grant.</mat-hint>
-            </mat-form-field>
+            @if (availableClients().length > 0) {
+              <mat-form-field appearance="outline">
+                <mat-label>Verified integration client</mat-label>
+                <mat-select name="clientId" [(ngModel)]="clientId" required>
+                  @for (client of availableClients(); track client) {
+                    <mat-option [value]="client">{{ client }}</mat-option>
+                  }
+                </mat-select>
+                <mat-hint
+                  >Grants are bound to the verified OAuth client identifier, not a display
+                  name.</mat-hint
+                >
+              </mat-form-field>
+            } @else {
+              <p class="mcp-hint">
+                No additional integration client is configured. Consent will bind to this verified
+                browser session client.
+              </p>
+            }
             <fieldset class="scope-list" aria-label="Allowed scopes">
               <legend>Allowed scopes</legend>
               @for (scope of availableScopes(); track scope) {
@@ -136,28 +150,35 @@ const SCOPE_LABELS: Record<string, string> = {
     </mat-card>
 
     <section class="grants-section" aria-labelledby="grants-heading">
-      <h2 id="grants-heading">Active connections</h2>
-      @if (activeGrants().length === 0) {
-        <p class="empty-note">
-          No active AI connections. You can keep contributing manually anytime.
-        </p>
+      <h2 id="grants-heading">Connections</h2>
+      @if (grants().length === 0) {
+        <p class="empty-note">No AI connections yet. You can keep contributing manually anytime.</p>
       } @else {
         <ul class="grant-list">
-          @for (grant of activeGrants(); track grant.id) {
+          @for (grant of grants(); track grant.id) {
             <li class="grant-item">
               <div>
                 <strong>{{ chronicleName(grant.chronicleId) }}</strong>
-                <span class="grant-client">{{ grant.clientId || 'Unnamed AI client' }}</span>
+                <span class="grant-client">
+                  Verified client: {{ grant.clientId || 'Unbound (re-consent required)' }}
+                </span>
                 <p class="grant-scopes">{{ scopesText(grant.scopes) }}</p>
+                <p class="grant-scopes">{{ grantStateText(grant) }}</p>
               </div>
               <button
                 mat-stroked-button
                 type="button"
-                [disabled]="saving()"
+                [disabled]="saving() || !isGrantActive(grant)"
                 [attr.aria-label]="'Revoke AI connection for ' + chronicleName(grant.chronicleId)"
                 (click)="revokeGrant(grant)"
               >
-                Revoke
+                {{
+                  isGrantActive(grant)
+                    ? 'Revoke'
+                    : grant.status === 'revoked'
+                      ? 'Revoked'
+                      : 'Expired'
+                }}
               </button>
             </li>
           }
@@ -232,6 +253,7 @@ export class IntegrationManagementComponent implements OnInit {
   readonly grants = signal<IntegrationGrant[]>([]);
   readonly chronicles = signal<ChildChronicle[]>([]);
   readonly availableScopes = signal<string[]>([]);
+  readonly availableClients = signal<string[]>([]);
   readonly selectedScopes = signal<Set<string>>(new Set());
   readonly loading = signal(true);
   readonly saving = signal(false);
@@ -239,7 +261,7 @@ export class IntegrationManagementComponent implements OnInit {
   readonly statusMessage = signal<string | null>(null);
   readonly statusTone = signal<'info' | 'success' | 'error'>('info');
   readonly activeGrants = computed(() =>
-    this.grants().filter((grant) => grant.status === 'active'),
+    this.grants().filter((grant) => this.isGrantActive(grant)),
   );
   chronicleId = '';
   clientId = '';
@@ -259,13 +281,17 @@ export class IntegrationManagementComponent implements OnInit {
         if (householdId) this.session.selectHousehold(householdId);
       }
       const [grantList, chronicles] = await Promise.all([
-        defaultBffClient.listIntegrationGrants(),
+        defaultBffClient.listIntegrationGrants(true),
         householdId
           ? defaultBffClient.listChronicles(householdId)
           : Promise.resolve(this.session.chronicles()),
       ]);
       this.grants.set(grantList.grants);
       this.availableScopes.set(grantList.availableScopes);
+      this.availableClients.set(grantList.availableClients ?? []);
+      if (!this.clientId && this.availableClients().length > 0) {
+        this.clientId = this.availableClients()[0];
+      }
       this.chronicles.set(chronicles);
       if (!this.chronicleId && chronicles.length > 0) {
         this.chronicleId = this.session.activeChronicleId() ?? chronicles[0].id;
@@ -307,7 +333,6 @@ export class IntegrationManagementComponent implements OnInit {
         ...(this.clientId.trim() ? { clientId: this.clientId.trim() } : {}),
       });
       this.selectedScopes.set(new Set());
-      this.clientId = '';
       this.statusTone.set('success');
       this.statusMessage.set('AI connection granted. You can revoke it at any time.');
       await this.load();
@@ -350,5 +375,22 @@ export class IntegrationManagementComponent implements OnInit {
 
   scopesText(scopes: string[]): string {
     return scopes.map((scope) => this.scopeLabel(scope)).join(' · ');
+  }
+
+  isGrantActive(grant: IntegrationGrant): boolean {
+    if (grant.status !== 'active') return false;
+    if (!grant.expiresAt) return true;
+    const expires = Date.parse(grant.expiresAt);
+    return Number.isFinite(expires) && expires > Date.now();
+  }
+
+  grantStateText(grant: IntegrationGrant): string {
+    if (grant.status === 'revoked') {
+      return grant.revokedAt ? `Revoked at ${grant.revokedAt}` : 'Revoked';
+    }
+    if (!grant.expiresAt) return 'Active · no expiry';
+    const expires = Date.parse(grant.expiresAt);
+    if (!Number.isFinite(expires) || expires <= Date.now()) return 'Expired';
+    return `Active · expires ${grant.expiresAt}`;
   }
 }

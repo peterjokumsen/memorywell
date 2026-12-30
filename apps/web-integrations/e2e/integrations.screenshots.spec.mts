@@ -16,6 +16,7 @@ async function mockIntegrations(
       json: {
         grants,
         availableScopes: ['memory.read', 'memory.write', 'media.read', 'transcript.write'],
+        availableClients: ['ai-client-1'],
       },
     }),
   );
@@ -41,7 +42,7 @@ const SAMPLE_GRANT = {
   householdId: 'household-1',
   chronicleId: 'chronicle-1',
   scopes: ['memory.read', 'memory.write'],
-  clientId: 'My AI',
+  clientId: 'ai-client-1',
   status: 'active',
   createdAt: '2026-12-29T10:00:00Z',
 };
@@ -67,7 +68,7 @@ test.describe('integration management screenshots', () => {
   test('active', async ({ page }, testInfo) => {
     await mockIntegrations(page, [SAMPLE_GRANT]);
     await openAppFromShell(page, 'Connect AI');
-    await expect(page.getByText('My AI')).toBeVisible();
+    await expect(page.getByText('Verified client: ai-client-1')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-integrations', 'active');
   });
 
@@ -75,7 +76,7 @@ test.describe('integration management screenshots', () => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await mockIntegrations(page, [SAMPLE_GRANT]);
     await openAppFromShell(page, 'Connect AI');
-    await expect(page.getByText('My AI')).toBeVisible();
+    await expect(page.getByText('Verified client: ai-client-1')).toBeVisible();
     await captureScreenshot(page, testInfo, 'web-integrations', 'active-dark');
   });
 

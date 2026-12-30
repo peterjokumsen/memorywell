@@ -9,7 +9,11 @@ and audit records. No model inference runs inside MemoryWell.
 ## MCP endpoint and authorization discovery
 
 - Endpoint: `POST {API_BASE}/api/mcp` (JSON-RPC 2.0 over Streamable HTTP;
-  `initialize`, `ping`, `tools/list`, `tools/call`).
+  `initialize`, `ping`, `tools/list`, `tools/call`). Supported protocol
+  versions are negotiated (`2025-06-18`, `2025-03-26`, `2024-11-05`); unknown
+  `MCP-Protocol-Version` headers fail closed. Every response to a request
+  (including tool/HTTP errors) preserves the original JSON-RPC request `id`;
+  notifications receive `202` with no JSON-RPC response body.
 - Protected-resource metadata:
   `GET {API_BASE}/api/.well-known/oauth-protected-resource` (RFC 9728) returns
   the canonical resource URI, configured authorization server(s), supported
@@ -29,19 +33,21 @@ resource_metadata="...", scope="..."` challenge. Missing/revoked grants or
 The adapter exposes only contributor-safe tools over the same domain/API
 service (no parallel business logic, no delete/admin, no inference):
 
-| Tool                | Scope(s)                      | Mutation/confirmation                                                         |
-| ------------------- | ----------------------------- | ----------------------------------------------------------------------------- |
-| `get_my_chronicles` | `memory.read`                 | Read-only                                                                     |
-| `search_memories`   | `memory.read`                 | Read-only; text/date/tag, bounded pagination                                  |
-| `get_memory`        | `memory.read`                 | Read-only; returns ETag/content                                               |
-| `create_memory`     | `memory.write`                | Requires `confirm: true`; supports `idempotencyKey`                           |
-| `update_memory`     | `memory.write`                | Requires `confirm: true`, current `etag`, optional `idempotencyKey`           |
-| `attach_media`      | `media.write`, `memory.write` | Requires `confirm: true`; bounded base64 photo/audio upload with matching IDs |
-| `add_transcript`    | `transcript.write`            | Requires `confirm: true`; optional authorized transcript text                 |
+| Tool                | Scope(s)                      | Mutation/confirmation                                                                                                      |
+| ------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `get_my_chronicles` | `memory.read`                 | Read-only                                                                                                                  |
+| `search_memories`   | `memory.read`                 | Read-only; text/date/tag, bounded pagination                                                                               |
+| `get_memory`        | `memory.read`                 | Read-only; returns content and normalized `etag` concurrency token                                                         |
+| `create_memory`     | `memory.write`                | Requires `confirm: true`; supports `idempotencyKey`; returns normalized `etag`                                             |
+| `update_memory`     | `memory.write`                | Requires `confirm: true`, current `etag`, optional `idempotencyKey`; returns same-version content + new `etag`             |
+| `attach_media`      | `media.write`, `memory.write` | Requires both scopes/grants and target authorization; `confirm: true`; bounded base64 photo/audio upload with matching IDs |
+| `add_transcript`    | `transcript.write`            | Requires `confirm: true`, `mediaContentHash` matching current audio media; optional `mediaVersion`; returns ETag           |
 
-Tool inputs are schema-validated; unknown arguments are rejected. All results
-are returned as MCP content plus structured content; memory/tool text must be
-treated as untrusted data by the client. The portable contributor skill lives
+Tool inputs are schema-validated; unknown arguments are rejected. Tool
+results include `structuredContent` (with normalized `etag` where applicable)
+plus a text copy; memory/tool text must be treated as untrusted data by the
+client. Mutation tools reuse the same grant/replay/audit semantics as `/api/v1`
+and never expose delete/admin operations. The portable contributor skill lives
 at [`skills/memorywell-contributor/SKILL.md`](../skills/memorywell-contributor/SKILL.md).
 
 ## Harness setup (verified vs unverified)
