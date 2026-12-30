@@ -15,14 +15,14 @@ Historical #573 baseline after human merge is `main` commit `1391e60`
 `main` at `0c7cc03`, and #582 was human-merged at `6a2bffa` on 2026-12-30.
 Remediation is delivered as focused layers, with human-only merges:
 
-| Layer                           | Issues                 | Branch / head                                                                                                                     | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PR 1 (#578)                     | #547, #548, #549       | `fix/547-549-byoai-auth-data-integrity` (`444105d`)                                                                               | Verified OAuth client-bound grants and independent revocation, create-only memory integrity, target-level media authorization with conservative deferred cleanup, idempotency replay/audit recovery/transcript retry fixes                                                                                                                                                                                                                                                                                    |
-| PR 2 (#579)                     | #549, #550, #551, #553 | `fix/549-553-byoai-api-media-oidc` (`016a2fa`)                                                                                    | Explicit DTOs, bounded partition-aware queries/counts, CAS-backed rate limiting, transcript media linkage/version validation, MCP request IDs/ETags/version negotiation, private media blob-URL retrieval, CORS header exposure/range support, integration UI binding/revocation/expiry, OIDC hardening, OpenAPI/generated contracts/docs                                                                                                                                                                     |
-| PR 3 (#580)                     | #546, #552, #554       | `fix/554-byoai-release-readiness` (`73b6e13`)                                                                                     | ADR/readiness reconciliation, integrated regression/Bicep/CLI/Playwright-screenshot validation evidence and owner-gate documentation                                                                                                                                                                                                                                                                                                                                                                          |
-| #581/#582                       | #547–#554              | `fix/545-byoai-residual-findings` (head `179259d`, human-merged as `6a2bffa` on 2026-12-30)                                       | Post-stack residual remediation: client-bound discovery, media failure cleanup safety, exclusive monotonic idempotency claims, historical-date fallback consistency, post-#582 findings below                                                                                                                                                                                                                                                                                                                 |
-| Follow-up                       | #547, #549, #552, #554 | `fix/545-byoai-dev-readiness` (PR and exact final head recorded on #545/#554; avoid self-referential doc hashes)                  | Delayed media recovery after newer replacement returns a durable audited `409 superseded` conflict without rewriting current media; full 00–23 timestamp validation; Entra/MCP/integration-client deployment settings wired through Bicep/CLI and functions cache fingerprint; offline dev-readiness evidence/runbook                                                                                                                                                                                         |
-| Identity provisioning follow-up | #545, #553, #492       | `feat/545-entra-external-id-provisioning` (PR and exact final head recorded on #545/#553/#492; avoid self-referential doc hashes) | Automated idempotent Entra External ID Graph provisioning CLI (`identity bootstrap`/`reconcile`/`status`), OIDC discovery and automatic identity outputs, API/SPA registration and scope/consent/email-OTP user-flow management, post-SWA redirect/logout reconciliation, explicit owner authorization/admin-consent gates and dry runs, tenant/environment boundary validation, identity-output provision/publish fallbacks, persistent-identity teardown guard, credential-free mocked Graph tests and docs |
+| Layer                           | Issues                 | Branch / head                                                                                                                                                                        | Scope                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR 1 (#578)                     | #547, #548, #549       | `fix/547-549-byoai-auth-data-integrity` (`444105d`)                                                                                                                                  | Verified OAuth client-bound grants and independent revocation, create-only memory integrity, target-level media authorization with conservative deferred cleanup, idempotency replay/audit recovery/transcript retry fixes                                                                                                                                                                                                                                                                                                   |
+| PR 2 (#579)                     | #549, #550, #551, #553 | `fix/549-553-byoai-api-media-oidc` (`016a2fa`)                                                                                                                                       | Explicit DTOs, bounded partition-aware queries/counts, CAS-backed rate limiting, transcript media linkage/version validation, MCP request IDs/ETags/version negotiation, private media blob-URL retrieval, CORS header exposure/range support, integration UI binding/revocation/expiry, OIDC hardening, OpenAPI/generated contracts/docs                                                                                                                                                                                    |
+| PR 3 (#580)                     | #546, #552, #554       | `fix/554-byoai-release-readiness` (`73b6e13`)                                                                                                                                        | ADR/readiness reconciliation, integrated regression/Bicep/CLI/Playwright-screenshot validation evidence and owner-gate documentation                                                                                                                                                                                                                                                                                                                                                                                         |
+| #581/#582                       | #547–#554              | `fix/545-byoai-residual-findings` (head `179259d`, human-merged as `6a2bffa` on 2026-12-30)                                                                                          | Post-stack residual remediation: client-bound discovery, media failure cleanup safety, exclusive monotonic idempotency claims, historical-date fallback consistency, post-#582 findings below                                                                                                                                                                                                                                                                                                                                |
+| Follow-up                       | #547, #549, #552, #554 | `fix/545-byoai-dev-readiness` (PR and exact final head recorded on #545/#554; avoid self-referential doc hashes)                                                                     | Delayed media recovery after newer replacement returns a durable audited `409 superseded` conflict without rewriting current media; full 00–23 timestamp validation; Entra/MCP/integration-client deployment settings wired through Bicep/CLI and functions cache fingerprint; offline dev-readiness evidence/runbook                                                                                                                                                                                                        |
+| Identity provisioning follow-up | #545, #553, #492, #394 | PR [#592](https://github.com/peterjokumsen/memorywell/pull/592) `fix/545-identity-bootstrap-reliability` (exact final head recorded on #545/#592; avoid self-referential doc hashes) | Single-invocation `provision all`/`env` orchestration with explicit bootstrap/consent/reconcile flags, verified SWA/API endpoint discovery, pre-publish CORS/runtime and tracked-only redirect reconciliation, ownership-tagged API/SPA/operator apps, safe operator credential preservation/rotation, operation-specific Graph permission preflight, supported user-flow drift reconciliation, persistent identity/teardown guards for every selected RG, cache/fingerprint coherence and expanded regression coverage/docs |
 
 No legacy/internal AI prompt, chat, cadence, Curator/Guardian model, RAG,
 embedding, automatic transcription, application queue, Event Grid, change-feed
@@ -97,58 +97,93 @@ CI tests.
   that permission before any mutation or local outputs write. No workaround was
   applied and no live identity resource was modified.
 
-**Implemented offline:**
+**Single-invocation provisioning and PR #592 review remediation (offline):**
 
-- `identity bootstrap` validates token tenant/audience and provenance
-  environment/subscription boundaries before mutation; discovers OIDC metadata;
-  reuses configured/recorded app client IDs (missing configured IDs and
-  duplicate names fail closed); ensures API identifier URI, delegated scopes
-  with deterministic IDs and v2 access tokens; creates/reuses the public SPA
-  registration with authorization-code/PKCE settings and `access_as_user`
-  permission; ensures service principals and `AllPrincipals` administrator
-  consent; verifies email OTP (no SMS/premium) and creates/reconciles the
-  email-OTP-only user flow; persists non-secret identity outputs automatically.
-- `identity reconcile` and `provision env --reconcile-identity` update SPA
-  redirect/logout URLs after SWA provisioning, remove obsolete tracked/SWA
-  managed URLs, preserve owner custom URLs and do not touch app/consent/flow
-  definitions. Explicit `--authorize`/`--admin-consent` gates and `--dry-run`
-  prevent unintended privileged mutations.
-- `provision`/`publish web` consume `identity.*` outputs as configuration
-  fallbacks; teardown refuses resource groups containing persistent
-  `Microsoft.AzureActiveDirectory/*` identity/billing resources and never calls
-  Graph, preserving tenant/apps/users/flows across `rg-memwell-dev` teardown.
-- Mocked tests cover initial creation/reuse, idempotent repeat preserving
-  client/user-flow IDs, permission failure, tenant/token/environment mismatch,
-  configuration drift repair, missing email OTP, missing/duplicate configured
-  resources, dry-run safety, URL reconciliation (including changed SWA host and
-  owner custom logout), non-dev environment separation, teardown refusal and
-  automatic config fallbacks. CI requires no credentials or live Graph access.
-- Local validation (2026-12-30): `memwell-cli` lint/test/test:coverage/build
-  passed (identity package 85.2% statement coverage); existing
-  `backends-core`, `backends-bff` and `web-lib-auth` suites passed (browser
-  OIDC/PKCE, bearer API validation, grants/household isolation); infra
-  build/lint/format-check passed; `pre-commit` on changed files,
-  `prettier --check` on changed docs and `pnpm docs:dup` (0 clones) passed.
+- Fresh environment provisioning is one authorized invocation:
+  `memwell provision all --action create --bootstrap-identity --admin-consent
+--reconcile-identity --yes` (or `provision env` when shared resources already
+  exist). After disposable dev teardown, reprovision is
+  `memwell provision all --action create --reconcile-identity --yes` with stable
+  persistent identity IDs and new authoritative origins.
+- Shared `provision all`/`provision env` orchestration validates
+  config/environment/authorization, bootstraps/reuses persistent identity
+  (explicit flags only; never inferred from `--yes`/`--ci`), reloads persisted
+  identity outputs, provisions infrastructure, derives exact SWA/API origins
+  from verified deployment outputs (never guessed hostnames), reconciles
+  identity redirects, exact backend CORS/MCP runtime settings and web publish
+  configuration **before** publish, publishes BFF/web, optionally bootstraps the
+  initial owner, then validates. Cache hits refresh outputs and still run
+  reconciliation; failures stop before publish and retain idempotent partial
+  state. CORS preserves explicitly approved origins, removes only tracked
+  obsolete managed origins and rejects wildcards; functions fingerprints include
+  refreshed identity/CORS configuration.
+- Graph ownership/credential/permission remediation: API/SPA/operator
+  applications carry subscription/base/environment/role ownership tags;
+  untagged display-name adoption, unrelated/ambiguous apps, API/SPA ID equality,
+  recorded object/service-principal conflicts and cross-environment reuse fail
+  closed before writes (deliberate verified adoption of the owner's existing API
+  registration remains supported). Operator certificate handling preserves all
+  unrelated owner `keyCredentials`, validates key/cert match, expiry, file mode
+  and credential identity, writes atomically, requires explicit
+  `--rotate-operator-certificate` for recovery/rotation, and reports
+  identity/revocation guidance without secret leakage. Permissions are validated
+  per operation (bootstrap write vs read-only dry-run vs reconcile
+  `Application.ReadWrite.All` / dry-run `Application.Read.All`, configured and
+  newly minted operator tokens) with bounded propagation retries; consent is
+  verified explicitly. User-flow drift uses supported Graph v1.0 attribute
+  `$ref` add/remove and targeted settings/page PATCH operations, verifies SPA
+  binding/provider/attributes/page, rejects unrelated flows and reports partial
+  write counts for deterministic retry.
+- Teardown inventories every selected resource group (including `--shared` and
+  `--dry-run`) before any deletion or Key Vault purge, fails non-zero on
+  inventory errors and refuses any persistent `Microsoft.AzureActiveDirectory/*`
+  identity/billing resource with zero mutations. Graph is never called by
+  teardown; local identity outputs/operator credentials survive and the tenant,
+  billing association, API/SPA/operator registrations, consent and user flow
+  remain stable across dev teardown/reprovision.
+- Regression coverage added: fresh single-invocation `provision all` ordering
+  (bootstrap → shared/foundation/databases/functions deploy → CORS/runtime
+  update → identity reconcile → publish BFF/web → owner → validate), existing
+  identity reuse without Graph calls, changed-SWA-host reprovision and CORS
+  reconciliation, reconciliation failure preventing publish with cached retry,
+  cache-hit output refresh with reconciliation, explicit flag authorization and
+  read-only/partial no-Graph safety, invalid ownership/ID/SPI conflicts,
+  certificate preservation/rotation/invalid/expiry/permissions, operation-
+  specific least-privilege reconcile/dry-run permissions, partial Graph failure
+  reporting/retry, supported user-flow attribute operations/unrelated rejection,
+  shared RG teardown guard/inventory failures (normal and dry-run) and explicit
+  `--yes`/`--ci` non-authorization.
+- Offline validation (2026-12-30): `memwell-cli` Nx
+  `lint,test,test:coverage,build` passed (5/5 tasks) with all Go package tests
+  and new regression suites; `go vet ./...` passed; `infra`
+  `build,lint,format:check` passed (4/4 tasks); `pnpm docs:dup` reported 0
+  clones; changed-file formatting/pre-commit passed. CI requires no credentials
+  or live Graph/Azure access.
 
 **Owner-gated remaining live actions (not performed):**
 
 1. Grant the operator least-privilege Graph permissions/Entra roles in the
    target External ID tenant, sign in with `az login --tenant <tenant-id>`, and
-   run `./tools/shims/memwell identity bootstrap --dry-run`, then
-   `--authorize --admin-consent` with the verified existing tenant/API client
-   IDs and verified EmailOTP provider enabled (no SMS/premium features). This
-   mutates the external tenant and must only run after explicit authorization.
-2. Confirm the existing API app is reused unchanged in client ID, confirm the
-   new SPA app/flow/consent IDs, and verify `identity status` outputs.
-3. Owner-approved dev provisioning/deployment with `provision env` (optionally
-   `--reconcile-identity`) and live browser OIDC/PKCE login/logout, bearer API
-   token validation, household isolation, invite/membership and private media
-   checks; verify SWA Free observable behavior/timing from #553.
+   review read-only (`identity bootstrap --dry-run` or authorized provisioning
+   dry-run with configured identity). Live bootstrap/consent requires separate
+   explicit owner authorization and must use the verified existing tenant/API
+   client IDs and EmailOTP provider (no SMS/premium features).
+2. Confirm the existing API app is reused unchanged in client ID, confirm
+   tagged SPA/operator/flow/consent IDs, verify `identity status` outputs and
+   certificate safety (owner credentials preserved).
+3. Owner-approved dev acceptance of the exact fresh command
+   `memwell provision all --action create --bootstrap-identity --admin-consent
+--reconcile-identity --yes` (or existing identity equivalent), real browser
+   OIDC/PKCE login/logout, direct bearer API/CORS/private media checks, then
+   authorized teardown and single-invocation reprovision
+   `memwell provision all --action create --reconcile-identity --yes` with
+   stable tenant/API/SPA/operator/flow IDs and new SWA origin; record actual
+   SWA Free behavior, costs and any Standard fallback decision (#553/#492).
 4. Verify single Python API host `/api/health`/`/api/ready`, telemetry, restart
    and rollback evidence for #492 after owner-approved dev deployment.
 5. Live external MCP client allowlist/consent and harness verification remain
    owner-approved; #522 remains deferred until the secured dev baseline is
-   available.
+   available. Offline readiness is not live acceptance.
 
 ## Post-#582 dev readiness plan (owner-gated)
 
@@ -163,13 +198,15 @@ therefore does not deploy; live dev steps below require explicit owner approval.
 
 ### Entra External ID, MCP and browser configuration
 
-Automated identity provisioning (added by the identity follow-up CLI) handles
-API/SPA registrations, scopes, service principals, administrator consent, email
-OTP user flow, OIDC discovery and redirect/logout reconciliation through
-`memwell identity bootstrap` / `reconcile`. See
-[AUTH_IDENTITY.md](AUTH_IDENTITY.md) for required permissions and commands. The
-owner actions below are still owner-gated (not performed by source changes; no
-tenant creation/mutation or secrets committed):
+Automated identity provisioning handles API/SPA registrations, scopes, service
+principals, administrator consent, email OTP user flow, OIDC discovery and
+redirect/logout/CORS/runtime reconciliation through one authorized invocation
+(`memwell provision all --action create --bootstrap-identity --admin-consent
+--reconcile-identity --yes`) or standalone `memwell identity bootstrap` /
+`reconcile` maintenance commands. See [AUTH_IDENTITY.md](AUTH_IDENTITY.md) for
+required permissions and commands. The owner actions below are still
+owner-gated (not performed by source changes; no tenant creation/mutation or
+secrets committed):
 
 1. Create/confirm a dedicated **Entra External ID external tenant** per
    environment (separate from workforce/staging/prod; no premium add-ons, SMS,
@@ -181,12 +218,15 @@ tenant creation/mutation or secrets committed):
    `access_as_user`, `memory.read`, `memory.write`, `media.read`,
    `media.write`, `transcript.write`, and v2 access tokens without replacing
    the client ID).
-3. Run the approved `identity bootstrap` to create/reuse the **public SPA
-   client** (authorization code + PKCE S256, no secret, exact `https://<web-host>/`
-   redirect/logout URI, `access_as_user` permission, `AllPrincipals` admin
-   consent) and the email-OTP-only sign-up/sign-in user flow; verify email OTP
-   is enabled (no SMS), then run `identity reconcile` after SWA provisioning to
-   keep redirect/logout URLs aligned and remove obsolete managed URLs.
+3. Run the approved single-invocation provisioning command (or standalone
+   `identity bootstrap`) to create/reuse the **public SPA client** (authorization
+   code + PKCE S256, no secret, exact `https://<web-host>/` redirect/logout URI,
+   `access_as_user` permission, `AllPrincipals` admin consent) and the
+   email-OTP-only sign-up/sign-in user flow; verify email OTP is enabled (no
+   SMS). Provisioning discovers the authoritative SWA/API outputs and reconciles
+   tracked redirect/logout URLs, exact CORS and runtime settings before publish;
+   unrelated/owner URLs are preserved and generic `.azurestaticapps.net` suffixes
+   are never assumed owned.
 4. Configure optional `INTEGRATION_ALLOWED_SCOPES` to the least-privilege
    subset for dev. For each external AI/MCP client to be granted access,
    register a public OAuth client supporting OAuth discovery/PKCE as supported
@@ -199,14 +239,18 @@ tenant creation/mutation or secrets committed):
 5. `identity bootstrap` writes discovered non-secret
    `issuer`/`jwksUri`/`discoveryUrl`/`apiClientId`/`spaClientId`/`tenantId`
    into environment outputs; Bicep/CLI provisioning and web publish consume
-   them automatically (explicit env values still override). Other deployment
-   settings remain `MCP_RESOURCE_URL`, `MCP_AUTHORIZATION_SERVERS`,
+   refreshed outputs automatically (explicit env values still override). Other
+   deployment settings remain `MCP_RESOURCE_URL`, `MCP_AUTHORIZATION_SERVERS`,
    `INTEGRATION_ALLOWED_SCOPES`, `INTEGRATION_ALLOWED_CLIENT_IDS` and
    `CORS_ALLOWED_ORIGINS`. Changes to these values invalidate the functions
-   provisioning fingerprint. Set `CORS_ALLOWED_ORIGINS` to the exact HTTPS SWA
-   origin (no wildcard); `MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN`
-   are optional publish overrides that must match the deployed HTTPS origins.
-   Keep `ENABLE_DEV_SYNTHETIC_USERS=false` for real Entra dev acceptance.
+   provisioning fingerprint. Provisioning reconciles the exact current SWA HTTPS
+   origin into backend CORS from verified outputs before publish and removes
+   obsolete tracked managed origins; `CORS_ALLOWED_ORIGINS` lists only explicitly
+   approved custom/foreign/localhost origins (never `*`).
+   `MEMORYWELL_API_BASE_URL` / `MEMORYWELL_WEB_ORIGIN` are optional publish
+   overrides that must match the deployed HTTPS origins; hostnames are never
+   guessed from resource names. Keep `ENABLE_DEV_SYNTHETIC_USERS=false` for real
+   Entra dev acceptance.
 
 **Identity migration requirements:** existing/legacy dev data may use
 workforce or synthetic identities. Export `contributors`, `integrationGrants`,
@@ -224,7 +268,8 @@ guards and explicit rollback/backups remain in force.
    `memwell`), `ENVIRONMENT=dev`, `LOCATION` (default `westeurope`),
    `SUBSCRIPTION_ID`, `DEVELOPER_OBJECT_ID` (signed-in user object ID; grants
    scoped Cosmos Data Contributor for operator tooling), the Entra/MCP values
-   above, `CORS_ALLOWED_ORIGINS=https://<swa-host>`, and `SWA_SKU=Free`
+   above, any explicitly approved `CORS_ALLOWED_ORIGINS` (the exact SWA origin
+   is reconciled automatically; never `*`), and `SWA_SKU=Free`
    (default; only switch to `Standard` with a recorded owner-approved blocker).
    `COSMOS_MODE` defaults to `serverless`; `ENABLE_DEV_SYNTHETIC_USERS=false`.
 2. Required permissions for the owner-authorized operator: permission to create
@@ -241,12 +286,13 @@ guards and explicit rollback/backups remain in force.
 3. Offline/binary checks before any mutation:
    `pnpm exec nx run memwell-cli:build`,
    `./tools/shims/memwell validate bicep`,
-   `./tools/shims/memwell backup --help`/unit checks, and
-   `./tools/shims/memwell provision all --dry-run` (prints the planned actions
-   without mutation). For a fresh subscription run the foundation-only preview
-   first (`./tools/shims/memwell provision env --only foundation --action
-what-if`) because dependent what-if cascades need saved outputs; for an
-   existing deployment use `./tools/shims/memwell provision all --action
+   `./tools/shims/memwell backup --help`/unit checks, read-only identity
+   `--dry-run`, and `./tools/shims/memwell provision all --dry-run` (prints the
+   planned actions without mutation; read-only/partial modes never perform
+   identity Graph writes). For a fresh subscription run the foundation-only
+   preview first (`./tools/shims/memwell provision env --only foundation
+--action what-if`) because dependent what-if cascades need saved outputs; for
+   an existing deployment use `./tools/shims/memwell provision all --action
 what-if`. Stop if Azure reports unexpected replacement, destructive drift,
    paid SKU changes, narrowed security or a failed gate.
 
@@ -255,13 +301,17 @@ what-if`. Stop if Azure reports unexpected replacement, destructive drift,
 Run only after explicit authorization and the follow-up PR is human-merged:
 
 1. **Provision/deploy from current `main`** (clean path, no manual workarounds):
-   `./tools/shims/memwell provision all --yes` (optionally pass
-   `--initial-owner-provider <issuer> --initial-owner-user-id <sub>` when the
-   verified dev owner identity is known; otherwise bootstrap after deploy with
-   `memwell owner bootstrap --identity-provider <issuer> --user-id <sub>`).
-   This provisions shared budget/RG plus dev foundation/databases/functions,
-   publishes the single BFF and web artifacts, and runs post-deploy probes.
-   `./tools/shims/memwell provision env --ignore-cache` is the targeted
+   fresh identity/environment:
+   `./tools/shims/memwell provision all --action create --bootstrap-identity --admin-consent --reconcile-identity --yes`;
+   existing verified identity or post-teardown reprovision:
+   `./tools/shims/memwell provision all --action create --reconcile-identity --yes`
+   (optionally pass `--initial-owner-provider <issuer>
+--initial-owner-user-id <sub>` when the verified dev owner identity is known;
+   otherwise bootstrap after deploy with `memwell owner bootstrap
+--identity-provider <issuer> --user-id <sub>`). This provisions shared
+   budget/RG plus dev foundation/databases/functions, reconciles identity/CORS/
+   runtime configuration before publish, publishes the single BFF and web
+   artifacts, and runs post-deploy probes. `--ignore-cache` is the targeted
    re-run if a phase was changed. Provisioning must not require manual Cosmos
    tag repairs, manual SQL grants, retired Workers/queues/PostgreSQL, or
    out-of-band app settings.

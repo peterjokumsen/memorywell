@@ -271,11 +271,16 @@ func TestRuntimeConfigValidationEdgeCases(t *testing.T) {
 
 	newPublishOptions(t, nil)
 	t.Setenv("MEMORYWELL_API_BASE_URL", "")
-	base, err := resolveAPIBaseURL(os.Getenv, &config.Outputs{
+	if _, err := resolveAPIBaseURL(os.Getenv, &config.Outputs{
 		BFF: map[string]any{"functionAppName": "bff-mw-staging"},
+	}); err == nil || !strings.Contains(err.Error(), "bff.functionAppFqdn") {
+		t.Fatalf("guessed hostname fallback should be rejected, err = %v", err)
+	}
+	base, err := resolveAPIBaseURL(os.Getenv, &config.Outputs{
+		BFF: map[string]any{"functionAppFqdn": "bff-mw-staging.azurewebsites.net"},
 	})
 	if err != nil || base != "https://bff-mw-staging.azurewebsites.net" {
-		t.Fatalf("fallback base = %q, err = %v", base, err)
+		t.Fatalf("verified FQDN base = %q, err = %v", base, err)
 	}
 
 	t.Setenv("MEMORYWELL_OIDC_SCOPES", " , ")

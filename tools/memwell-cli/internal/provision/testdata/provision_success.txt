@@ -42,6 +42,6 @@ Provisioning complete
   Completed: 3  Skipped: 0  Failed: 0
   Elapsed: 0s
   Outputs:
-    Web: out-0
-    BFF: out-2
+    Web: https://web-mw-dev.azurestaticapps.net/
+    BFF: bff-mw-dev.azurewebsites.net
   Log: <log>

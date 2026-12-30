@@ -67,6 +67,14 @@ type groupInfo struct {
 	Tags map[string]string `json:"tags"`
 }
 
+type teardownPlan struct {
+	envExists       bool
+	envGroup        groupInfo
+	envResources    []resourceInfo
+	sharedExists    bool
+	sharedResources []resourceInfo
+}
+
 // Run tears down an allowlisted disposable environment resource group,
 // optionally purging the vault and deleting the shared resource group.
 func Run(ctx context.Context, opts Options) int {
@@ -90,8 +98,12 @@ func Run(ctx context.Context, opts Options) int {
 			". Pass --allow-shared-delete or set " + allowSharedDelete + "=true after confirming no dependent environments.")
 		return 1
 	}
+	plan, code := opts.buildTeardownPlan(ctx)
+	if code != 0 {
+		return code
+	}
 	if opts.DryRun || opts.Log.DryRun() {
-		return opts.dryRun(ctx)
+		return opts.dryRun(ctx, plan)
 	}
 	if !opts.confirmDestructive() {
 		return 1
@@ -100,12 +112,14 @@ func Run(ctx context.Context, opts Options) int {
 	opts.Az.Run(ctx, az.AZ("account", "set", "--subscription", cfg.SubscriptionID))
 	opts.logSubscriptionGroups(ctx)
 
-	envExisted, code := deleteEnvironmentGroup(ctx, &opts)
-	if code != 0 {
-		return code
+	if plan.envExists {
+		opts.Log.Step("Deleting resource group " + cfg.RGName + "...")
+		opts.Az.Run(ctx, az.AZ("group", "delete", flagName, cfg.RGName, "--yes", "--no-wait"))
+	} else {
+		opts.Log.Info(resourceGroupLabel + cfg.RGName + " not found; skipping delete.")
 	}
 	if opts.PurgeVault {
-		opts.purgeRequestedVault(ctx, envExisted)
+		opts.purgeRequestedVault(ctx, plan.envExists)
 	}
 	if opts.Shared {
 		deleteShared(ctx, opts)
@@ -114,6 +128,79 @@ func Run(ctx context.Context, opts Options) int {
 			" kept (pass --shared to delete it too).")
 	}
 	return 0
+}
+
+// buildTeardownPlan inventories every selected resource group before any
+// mutation (including dry-run). Any inventory failure or persistent identity
+// resource in either the environment or shared resource group aborts.
+func (o *Options) buildTeardownPlan(ctx context.Context) (*teardownPlan, int) {
+	plan := &teardownPlan{}
+	envExists, err := o.Sub.GroupExists(ctx, o.Config.RGName)
+	if err != nil {
+		return nil, 1
+	}
+	plan.envExists = envExists == "true"
+	if plan.envExists {
+		group, resources, code := o.inspectEnvironment(ctx)
+		if code != 0 {
+			return nil, code
+		}
+		plan.envGroup = group
+		plan.envResources = resources
+	}
+	if o.Shared {
+		sharedExists, err := o.Sub.GroupExists(ctx, o.Config.SharedRGName)
+		if err != nil {
+			return nil, 1
+		}
+		plan.sharedExists = sharedExists == "true"
+		if plan.sharedExists {
+			resources, code := o.inspectSharedGroup(ctx)
+			if code != 0 {
+				return nil, code
+			}
+			plan.sharedResources = resources
+		}
+	}
+	return plan, 0
+}
+
+func (o *Options) inspectSharedGroup(ctx context.Context) ([]resourceInfo, int) {
+	show := o.Az.Capture(ctx, az.AZ("group", "show", flagName, o.Config.SharedRGName, "-o", "json"), false)
+	if show.ExitCode != 0 {
+		o.Log.Error("Could not read shared resource group inventory metadata; refusing teardown.")
+		return nil, 1
+	}
+	var group groupInfo
+	if err := json.Unmarshal([]byte(show.Stdout), &group); err != nil {
+		o.Log.Error("Could not parse shared resource group inventory metadata; refusing teardown.")
+		return nil, 1
+	}
+	list := o.Az.Capture(ctx, az.AZ(
+		"resource", "list",
+		"--resource-group", o.Config.SharedRGName,
+		"--query", "[].{name:name,type:type,tags:tags}",
+		"-o", "json",
+	), false)
+	if list.ExitCode != 0 {
+		o.Log.Error("Could not inventory shared resource group resources; refusing teardown.")
+		return nil, 1
+	}
+	var resources []resourceInfo
+	if strings.TrimSpace(list.Stdout) != "" {
+		if err := json.Unmarshal([]byte(list.Stdout), &resources); err != nil {
+			o.Log.Error("Could not parse shared resource group resource inventory; refusing teardown.")
+			return nil, 1
+		}
+	}
+	for _, resource := range resources {
+		if persistentIdentityResource(resource) {
+			o.Log.Error("Refusing teardown: shared resource " + resource.Name + " (" + resource.Type +
+				") is a persistent identity resource or billing association; keep External ID tenants outside deleted resource groups.")
+			return nil, 1
+		}
+	}
+	return resources, 0
 }
 
 func (o *Options) logSubscriptionGroups(ctx context.Context) {
@@ -245,20 +332,12 @@ func (o *Options) confirmDestructive() bool {
 	return true
 }
 
-func (o *Options) dryRun(ctx context.Context) int {
+func (o *Options) dryRun(ctx context.Context, plan *teardownPlan) int {
 	o.Log.Step("Dry-run teardown inventory")
-	exists, err := o.Sub.GroupExists(ctx, o.Config.RGName)
-	if err != nil {
-		return 1
-	}
-	if exists == "true" {
-		group, resources, code := o.inspectEnvironment(ctx)
-		if code != 0 {
-			return code
-		}
-		o.Log.Info(resourceGroupLabel + o.Config.RGName + " classification: " + formatTags(group.Tags))
-		o.Log.Info(fmt.Sprintf("Disposable resources to delete: %d", len(resources)))
-		for _, resource := range resources {
+	if plan.envExists {
+		o.Log.Info(resourceGroupLabel + o.Config.RGName + " classification: " + formatTags(plan.envGroup.Tags))
+		o.Log.Info(fmt.Sprintf("Disposable resources to delete: %d", len(plan.envResources)))
+		for _, resource := range plan.envResources {
 			o.Log.Info("  - " + resource.Type + " " + resource.Name)
 		}
 	} else {
@@ -269,30 +348,21 @@ func (o *Options) dryRun(ctx context.Context) int {
 		o.Log.Info("Key Vault purge planned: " + o.Config.VaultName + " (soft-deleted only).")
 	}
 	if o.Shared {
+		if plan.sharedExists {
+			o.Log.Info(fmt.Sprintf("Shared resource group %s resources to delete: %d", o.Config.SharedRGName, len(plan.sharedResources)))
+			for _, resource := range plan.sharedResources {
+				o.Log.Info("  - " + resource.Type + " " + resource.Name)
+			}
+		} else {
+			o.Log.Info("Shared resource group " + o.Config.SharedRGName + " not found; skipping shared delete.")
+		}
 		o.Log.Info("Shared resource group deletion planned: " + o.Config.SharedRGName + " (explicitly authorized).")
 	} else {
 		o.Log.Info("Shared resource group kept: " + o.Config.SharedRGName)
 	}
+	_ = ctx
 	o.Log.Success("Dry run complete; nothing in Azure was changed.")
 	return 0
-}
-
-func deleteEnvironmentGroup(ctx context.Context, opts *Options) (bool, int) {
-	opts.Log.Step("Verifying classification for resource group " + opts.Config.RGName + "...")
-	exists, err := opts.Sub.GroupExists(ctx, opts.Config.RGName)
-	if err != nil {
-		return false, 1
-	}
-	if exists != "true" {
-		opts.Log.Info(resourceGroupLabel + opts.Config.RGName + " not found; skipping delete.")
-		return false, 0
-	}
-	if _, _, code := opts.inspectEnvironment(ctx); code != 0 {
-		return false, code
-	}
-	opts.Log.Step("Deleting resource group " + opts.Config.RGName + "...")
-	opts.Az.Run(ctx, az.AZ("group", "delete", flagName, opts.Config.RGName, "--yes", "--no-wait"))
-	return true, 0
 }
 
 func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resourceInfo, int) {

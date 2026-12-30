@@ -102,10 +102,7 @@ func resolveAPIBaseURL(lookup func(string) string, data *config.Outputs) (string
 	if fqdn := strings.TrimSpace(data.GetString("bff.functionAppFqdn")); fqdn != "" {
 		return normalizeHTTPSOrigin(httpsPrefix+fqdn, "BFF function hostname")
 	}
-	if name := strings.TrimSpace(data.GetString("bff.functionAppName")); name != "" {
-		return normalizeHTTPSOrigin(httpsPrefix+name+".azurewebsites.net", "BFF function hostname")
-	}
-	return "", fmt.Errorf("BFF API base URL is required; provision outputs or MEMORYWELL_API_BASE_URL must identify the Functions host")
+	return "", fmt.Errorf("BFF API base URL is required: verified BFF function hostname output (bff.functionAppFqdn) is required; MEMORYWELL_API_BASE_URL must not guess the Functions host")
 }
 
 func resolveWebOrigin(lookup func(string) string, data *config.Outputs) (string, error) {

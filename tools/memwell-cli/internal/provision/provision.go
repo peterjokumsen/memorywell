@@ -33,6 +33,14 @@ type Validator interface {
 	Resources(ctx context.Context) int
 }
 
+// IdentityAction describes one explicitly authorized identity operation.
+type IdentityAction struct {
+	WebOrigin                 string
+	AdminConsent              bool
+	DryRun                    bool
+	RotateOperatorCertificate bool
+}
+
 // Sub-step names accepted by --only.
 var EnvSubSteps = []string{"foundation", "databases", "functions"}
 
@@ -84,20 +92,24 @@ type Options struct {
 	Validator Validator
 	Stdin     io.Reader
 
-	Yes                bool
-	Action             string
-	BicepOnly          bool
-	DeploymentMode     string
-	Only               string
-	IgnoreCache        bool
-	SkipVerify         bool
-	SkipPreflight      bool
-	ClearCache         bool
-	OwnerProvider      string
-	OwnerUserID        string
-	ReconcileIdentity  bool
-	OwnerRunner        func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int
-	IdentityReconciler func(ctx context.Context, cfg config.Config, logger *log.Logger, webOrigin string) int
+	Yes                       bool
+	Action                    string
+	BicepOnly                 bool
+	DeploymentMode            string
+	Only                      string
+	IgnoreCache               bool
+	SkipVerify                bool
+	SkipPreflight             bool
+	ClearCache                bool
+	OwnerProvider             string
+	OwnerUserID               string
+	BootstrapIdentity         bool
+	AdminConsent              bool
+	ReconcileIdentity         bool
+	RotateOperatorCertificate bool
+	OwnerRunner               func(ctx context.Context, cfg config.Config, logger *log.Logger, provider, userID string) int
+	IdentityBootstrapper      func(ctx context.Context, cfg config.Config, logger *log.Logger, action IdentityAction) int
+	IdentityReconciler        func(ctx context.Context, cfg config.Config, logger *log.Logger, action IdentityAction) int
 
 	Sleep    func(time.Duration)
 	Now      func() time.Time
@@ -114,6 +126,7 @@ type Options struct {
 
 type runState struct {
 	sharedSkipped bool
+	prepared      bool
 }
 
 func (o *Options) setDefaults() {

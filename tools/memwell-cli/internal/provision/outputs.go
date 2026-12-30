@@ -281,7 +281,16 @@ func (o *Options) saveDatabasesOutputs(ctx context.Context, depName string, exis
 }
 
 func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, existingOnly bool) int {
-	return o.saveOutputUnits(ctx, depName, existingOnly,
+	previous := o.loadOutputs()
+	preserved := map[string]any{}
+	if previous.Functions != nil {
+		for key, value := range previous.Functions {
+			if key != "webAppUrl" {
+				preserved[key] = value
+			}
+		}
+	}
+	if code := o.saveOutputUnits(ctx, depName, existingOnly,
 		outputUnit{
 			name: "functions",
 			fields: sameFields(
@@ -295,7 +304,24 @@ func (o *Options) saveFunctionsOutputs(ctx context.Context, depName string, exis
 				{key: "functionAppFqdn", source: "bffFunctionAppFqdn"},
 			},
 		},
-	)
+	); code != 0 {
+		return code
+	}
+	if len(preserved) > 0 {
+		outputs := o.loadOutputs()
+		if outputs.Functions == nil {
+			outputs.Functions = map[string]any{}
+		}
+		for key, value := range preserved {
+			if _, exists := outputs.Functions[key]; !exists {
+				outputs.Functions[key] = value
+			}
+		}
+		if err := o.saveOutputs(outputs); err != nil {
+			return 1
+		}
+	}
+	return 0
 }
 
 func (o *Options) saveSharedOutputs(_ context.Context, _ string, _ bool) int {

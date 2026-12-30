@@ -65,8 +65,17 @@ func provisioningHandler(cmd az.Command) az.Result {
 	case strings.Contains(joined, "deployment sub show") && strings.Contains(joined, "--query"):
 		names := queryOutputNames(flagValue(cmd.Args, "--query"))
 		fields := make([]string, len(names))
-		for i := range names {
-			fields[i] = fmt.Sprintf("out-%d", i)
+		for i, name := range names {
+			switch name {
+			case "webAppUrl":
+				fields[i] = "https://web-mw-dev.azurestaticapps.net/"
+			case "bffFunctionAppFqdn":
+				fields[i] = "bff-mw-dev.azurewebsites.net"
+			case "bffFunctionAppName":
+				fields[i] = "bff-mw-dev"
+			default:
+				fields[i] = fmt.Sprintf("out-%d", i)
+			}
 		}
 		return az.Result{Stdout: strings.Join(fields, "\t") + "\n"}
 	case strings.Contains(joined, "deployment sub show"):
@@ -527,10 +536,10 @@ func TestProvisionEnvSkipsWebIdentityValidationWhenNotPublishingWeb(t *testing.T
 func TestProvisionEnvReconcilesIdentityOnlyWhenExplicitlyRequested(t *testing.T) {
 	opts, buf, _ := newProvisionOptions(t)
 	calls := 0
-	opts.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, webOrigin string) int {
+	opts.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, action IdentityAction) int {
 		calls++
-		if !strings.Contains(webOrigin, "azurestaticapps.net") {
-			t.Errorf("webOrigin = %q", webOrigin)
+		if !strings.Contains(action.WebOrigin, "azurestaticapps.net") {
+			t.Errorf("webOrigin = %q", action.WebOrigin)
 		}
 		return 0
 	}
@@ -546,7 +555,7 @@ func TestProvisionEnvReconcilesIdentityOnlyWhenExplicitlyRequested(t *testing.T)
 	opts2.ReconcileIdentity = true
 	opts2.Publisher = &stubPublisher{}
 	opts2.Validator = &stubValidator{}
-	opts2.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, _ string) int {
+	opts2.IdentityReconciler = func(_ context.Context, _ config.Config, _ *log.Logger, _ IdentityAction) int {
 		calls++
 		return 0
 	}
@@ -560,7 +569,7 @@ func TestProvisionEnvReconcilesIdentityOnlyWhenExplicitlyRequested(t *testing.T)
 	opts3.ReconcileIdentity = true
 	opts3.Publisher = &stubPublisher{}
 	opts3.Validator = &stubValidator{}
-	opts3.IdentityReconciler = func(context.Context, config.Config, *log.Logger, string) int { return 3 }
+	opts3.IdentityReconciler = func(context.Context, config.Config, *log.Logger, IdentityAction) int { return 3 }
 	if code := ProvisionEnv(context.Background(), opts3); code != 3 {
 		t.Fatalf("reconcile failure code = %d, want 3\n%s", code, buf3.String())
 	}

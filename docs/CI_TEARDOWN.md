@@ -51,15 +51,21 @@ resource group) and are never deleted by nightly teardown:
 
 - Teardown never calls Microsoft Graph and does not delete local
   provenance-checked `.memwell/.../outputs.json` identity configuration.
-- If the environment resource inventory contains any
-  `Microsoft.AzureActiveDirectory/*` resource, teardown fails closed before any
-  deletion (including `--dry-run` inventory) with an explicit persistent
-  identity/billing-association refusal. Move/link the external tenant to a
-  persistent resource group rather than bypassing this guard.
-- Re-provisioning reuses the existing `ENTRA_TENANT_ID`/application client IDs;
-  after SWA hostname changes use `memwell identity reconcile --authorize` or
-  `memwell provision env --reconcile-identity --yes` to update redirect/logout
-  URLs. See [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
+- Teardown inventories **every selected resource group**—the environment RG and,
+  when `--shared` is selected, the shared RG—before any deletion or Key Vault
+  purge, including `--dry-run` and explicitly authorized shared deletion.
+  Inventory command failure or malformed data fails closed with non-zero status
+  and zero mutations. If either selected resource group contains any
+  `Microsoft.AzureActiveDirectory/*` identity/billing resource, teardown
+  refuses with an explicit persistent-identity refusal even when resources are
+  tagged disposable or shared deletion is authorized. Move/link the external
+  tenant to a persistent resource group rather than bypassing this guard.
+- Local provenance-checked identity outputs and operator certificate state
+  survive teardown. Re-provisioning in one invocation
+  (`memwell provision all --action create --reconcile-identity --yes`) reuses
+  the stable tenant/API/SPA/operator/user-flow IDs and reconciles new SWA/API
+  origins, redirect/logout URLs, exact CORS and runtime settings before
+  publishing. See [AUTH_IDENTITY.md](AUTH_IDENTITY.md).
 
 ## Staging lifecycle (on demand)
 
@@ -72,7 +78,8 @@ selector other than `staging`; mutation requires `confirm_staging=true`.
 - `provision` runs `./tools/shims/provision all --yes` (or add the `dry_run`
   input) with `ENABLE_DEV_SYNTHETIC_USERS=false` and profile-owned private
   networking. Staging refuses public Cosmos fallback and missing network
-  outputs.
+  outputs; identity bootstrap/reconciliation remain explicit flags and are not
+  implied by `--yes`.
 - `teardown` runs the dry-run inventory, then deletes only when the explicit
   `staging` allowlist, `Lifecycle=protected` / `DataClass=synthetic` tags and
   protected identity checks pass.

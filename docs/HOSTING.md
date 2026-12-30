@@ -161,10 +161,14 @@ No live SKU change is performed by source validation.
   premium add-ons, SMS, ID Governance or paid M2M are required. External AI
   inference is out of MemoryWell's billing: contributors bring their own AI
   provider through the delegated API/MCP. Automated identity configuration
-  (`memwell identity bootstrap`/`reconcile`) uses the existing External ID
-  tenant and email-OTP user flow only; it never enables SMS/premium features and
-  preserves the tenant/app registrations across disposable dev resource-group
-  teardown (see [AUTH_IDENTITY.md](AUTH_IDENTITY.md)).
+  (`memwell identity bootstrap`/`reconcile`, or one invocation of
+  `memwell provision all --action create --bootstrap-identity --admin-consent
+--reconcile-identity --yes`) uses the existing External ID tenant and
+  email-OTP user flow only; it never enables SMS/premium features and preserves
+  the tenant/app registrations across disposable dev resource-group teardown.
+  After teardown, `memwell provision all --action create --reconcile-identity
+--yes` reprovisions with stable identity IDs and new authoritative origins
+  (see [AUTH_IDENTITY.md](AUTH_IDENTITY.md)).
 - Cosmos mode expected costs (planning assumptions only; verify current
   regional pricing) are recorded in
   [ADR 0001](adr/0001-cosmos-hosting-mode.md): serverless per-RU/storage vs
@@ -188,9 +192,11 @@ No live SKU change is performed by source validation.
   Blob keeps versioning/soft delete. Verify with
   `./tools/shims/memwell backup verify`; see
   [`BACKUP_RESTORE.md`](BACKUP_RESTORE.md).
-- Configure explicit CORS origins with `CORS_ALLOWED_ORIGINS` (for example the
-  Static Web App URL plus local development origins). The BFF rejects or omits
-  wildcard/any-origin CORS policies.
+- Configure explicitly approved CORS origins with `CORS_ALLOWED_ORIGINS` (for
+  example custom domains or approved local development origins). Provisioning
+  reconciles the exact current SWA HTTPS origin from verified deployment outputs
+  before publish, removes obsolete tracked MemoryWell origins, preserves
+  explicitly approved origins, and never uses wildcard/any-origin policies.
 - Runtime registries are no longer part of product provisioning. Existing
   shared ACR resources, if present, remain until owner-approved retirement;
   idle cost target is $0 compute with no environment deployed.
