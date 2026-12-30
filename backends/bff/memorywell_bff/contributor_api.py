@@ -37,7 +37,9 @@ from .models import (
     BffVersionedDocument,
     MemoryCollectionQuery,
     MemoryQueryVisibility,
+    has_idempotency_evidence,
     is_deleted,
+    merge_idempotency_evidence,
     parse_memory_filter_time,
     read_string,
 )
@@ -68,6 +70,7 @@ _FORBIDDEN_FIELDS = frozenset(
         "scopes",
         "integrationId",
         "idempotencyDigest",
+        "idempotencyEvidence",
     }
 )
 _MEMORY_FIELDS = frozenset({"text", "date", "topic", "milestone", "tags", "isPrivate"})
@@ -173,10 +176,8 @@ def _new_lease_document(now: datetime, owner: str) -> dict[str, str]:
     }
 
 
-def _idempotency_marker(doc_id: str | None, digest: str | None) -> str | None:
-    if doc_id is None or digest is None:
-        return None
-    return f"{doc_id}:{digest}"
+def _principal_client_scope(principal: AuthenticatedPrincipal) -> str:
+    return (principal.client_id or "").strip().casefold()
 
 
 def _pending_idem_digest(idem: dict[str, Any] | None) -> str | None:
@@ -582,7 +583,7 @@ class ContributorApiService:
         key = raw_key.strip()
         if not _IDEMPOTENCY_PATTERN.match(key):
             return None, None, None, _json_error(422, "Invalid Idempotency-Key")
-        client_scope = (principal.client_id or "").strip().casefold()
+        client_scope = _principal_client_scope(principal)
         doc_id = str(
             Uuid5.create(
                 f"idempotency|{principal.identity_provider.lower()}|{principal.user_id}|"
@@ -1369,7 +1370,8 @@ class ContributorApiService:
     def _memory_id_for_key(principal: AuthenticatedPrincipal, key: str) -> str:
         return str(
             Uuid5.create(
-                f"memory-idem|{principal.identity_provider.lower()}|{principal.user_id}|{key}"
+                f"memory-idem|{principal.identity_provider.lower()}|{principal.user_id}|"
+                f"{_principal_client_scope(principal)}|{key}"
             )
         )
 
@@ -1392,9 +1394,7 @@ class ContributorApiService:
         current = await self._store.find_versioned_async("memories", memory_id, chronicle_id)
         if current is None or is_deleted(current.document):
             return None
-        if read_string(current.document, "idempotencyDigest") != _idempotency_marker(
-            doc_id, digest
-        ):
+        if not has_idempotency_evidence(current.document, doc_id, digest):
             return None
         denied = await self._authorize_memory_document(
             principal,
@@ -1651,9 +1651,7 @@ class ContributorApiService:
         )
         if versioned is None or is_deleted(versioned.document):
             return None
-        if read_string(versioned.document, "idempotencyDigest") != _idempotency_marker(
-            doc_id, digest
-        ):
+        if not has_idempotency_evidence(versioned.document, doc_id, digest):
             return None
         if (
             await self._prepare_recovery_lease(
@@ -1766,9 +1764,9 @@ class ContributorApiService:
                 context=context,
                 chronicle_id=chronicle_id,
             )
-        marker = _idempotency_marker(doc_id, digest)
+        evidence = {doc_id: digest} if doc_id is not None and digest is not None else None
         write_request = await self._build_memory_write_request(
-            principal, context, chronicle_id, normalized, key, marker
+            principal, context, chronicle_id, normalized, key, evidence
         )
         try:
             saved = await self._memory_writer.process_async(write_request)
@@ -1830,7 +1828,7 @@ class ContributorApiService:
         chronicle_id: str,
         normalized: dict[str, Any],
         key: str | None,
-        idempotency_digest: str | None,
+        idempotency_evidence: dict[str, str] | None,
     ) -> MemoryWriteRequest:
         contributor_id = context["membership"].contributor_id
         contributor = await self._store.find_async(
@@ -1852,7 +1850,7 @@ class ContributorApiService:
             is_private=bool(normalized.get("isPrivate", False)),
             tags=tuple(normalized.get("tags", ())),
             source="contributor-api",
-            idempotency_digest=idempotency_digest,
+            idempotency_evidence=idempotency_evidence,
         )
 
     async def list_memories_async(
@@ -2100,9 +2098,8 @@ class ContributorApiService:
         _apply_memory_updates(candidate, normalized)
         candidate.pop("_etag", None)
         candidate["updatedAt"] = iso(utc_now())
-        marker = _idempotency_marker(doc_id, digest)
-        if marker:
-            candidate["idempotencyDigest"] = marker
+        if doc_id is not None and digest is not None:
+            merge_idempotency_evidence(candidate, {doc_id: digest})
         if not await self._idempotency_lease_valid(principal, doc_id, lease):
             return await self._finish_input_error(
                 principal,
@@ -2257,7 +2254,9 @@ class ContributorApiService:
             principal,
             request.header("Content-Type"),
             request.body,
-            idempotency_digest=_idempotency_marker(doc_id, idem_digest),
+            idempotency_evidence=(
+                {doc_id: idem_digest} if doc_id is not None and idem_digest is not None else None
+            ),
         )
         if result.status_code == 200:
             error_result = await self._finalize_pending_idempotency(
@@ -2434,7 +2433,9 @@ class ContributorApiService:
             chronicle_id,
             memory_id,
             normalized,
-            idempotency_digest=_idempotency_marker(doc_id, digest),
+            idempotency_evidence=(
+                {doc_id: digest} if doc_id is not None and digest is not None else None
+            ),
         )
         created = await self._store.create_if_absent_async("transcripts", transcript)
         versioned = await self._store.find_versioned_async(
@@ -2766,7 +2767,7 @@ def _build_transcript(
     memory_id: str,
     normalized: dict[str, Any],
     *,
-    idempotency_digest: str | None = None,
+    idempotency_evidence: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     now = iso(utc_now())
     transcript = {
@@ -2789,8 +2790,8 @@ def _build_transcript(
         "createdAt": now,
         "updatedAt": now,
     }
-    if idempotency_digest:
-        transcript["idempotencyDigest"] = idempotency_digest
+    if idempotency_evidence:
+        merge_idempotency_evidence(transcript, idempotency_evidence)
     return transcript
 
 

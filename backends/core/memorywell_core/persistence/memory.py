@@ -73,6 +73,21 @@ def _optional_mapping(value: Any) -> dict[str, Any] | None:
     return copy.deepcopy(dict(value))
 
 
+def _optional_string_map(value: Any) -> dict[str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("Expected string mapping or null")
+    result: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            continue
+        if not isinstance(item, str) or not item.strip():
+            continue
+        result[key] = item
+    return result
+
+
 def _string_list(value: Any) -> list[str]:
     if value is None:
         return []
@@ -110,7 +125,7 @@ class MemoryDocument:
     audio_url: str | None = None
     audio_media: dict[str, Any] | None = None
     has_audio: bool = False
-    idempotency_digest: str | None = None
+    idempotency_evidence: dict[str, str] | None = None
 
     @property
     def content(self) -> str:
@@ -145,7 +160,11 @@ class MemoryDocument:
             "audioUrl": self.audio_url,
             "audioMedia": copy.deepcopy(self.audio_media),
             "hasAudio": self.has_audio,
-            **({"idempotencyDigest": self.idempotency_digest} if self.idempotency_digest else {}),
+            **(
+                {"idempotencyEvidence": copy.deepcopy(self.idempotency_evidence)}
+                if self.idempotency_evidence
+                else {}
+            ),
         }
 
     @classmethod
@@ -180,7 +199,7 @@ class MemoryDocument:
             audio_url=_optional_string(document.get("audioUrl")),
             audio_media=_optional_mapping(document.get("audioMedia")),
             has_audio=_boolean(document.get("hasAudio")),
-            idempotency_digest=_optional_string(document.get("idempotencyDigest")),
+            idempotency_evidence=_optional_string_map(document.get("idempotencyEvidence")),
         )
 
 
@@ -213,7 +232,9 @@ def clone_memory(memory: MemoryDocument) -> MemoryDocument:
         audio_url=memory.audio_url,
         audio_media=copy.deepcopy(memory.audio_media),
         has_audio=memory.has_audio,
-        idempotency_digest=memory.idempotency_digest,
+        idempotency_evidence=(
+            copy.deepcopy(memory.idempotency_evidence) if memory.idempotency_evidence else None
+        ),
     )
 
 

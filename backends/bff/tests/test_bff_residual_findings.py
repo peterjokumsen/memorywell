@@ -352,6 +352,23 @@ async def create_memory(app, token: str, *, key: str | None = None) -> tuple[dic
     return json.loads(response.text), response.headers["ETag"]
 
 
+async def patch_memory(
+    app,
+    token: str,
+    path: str,
+    body: bytes,
+    *,
+    if_match: str,
+    idempotency_key: str | None = None,
+):
+    headers = {"Content-Type": "application/json", "If-Match": if_match}
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    return await app.handlers.contributor_memory_item(
+        BffHttpRequest("PATCH", path, bearer(token, **headers), body)
+    )
+
+
 async def test_media_failure_cleanup_preserves_linked_and_concurrent_content() -> None:
     store = LinkFailingStore()
     await seed(store)
@@ -425,9 +442,13 @@ async def test_media_failure_cleanup_preserves_linked_and_concurrent_content() -
         )
     )
     assert failed_new.status_code == 409
-    assert not [name for name in blobs._blobs if name[1].startswith(second_memory["id"])]
+    assert [name for name in blobs._blobs if name[1].startswith(second_memory["id"])]
     stored_second = await store.find_async("memories", second_memory["id"], "c1")
     assert stored_second is not None and stored_second.get("photoMedia") is None
+    inaccessible = await app.handlers.contributor_memory_media(
+        BffHttpRequest("GET", f"{second_path}?kind=photo", bearer(token()))
+    )
+    assert inaccessible.status_code == 404
 
 
 async def test_media_concurrent_identical_uploads_one_succeeds_one_fails() -> None:
@@ -448,7 +469,6 @@ async def test_media_concurrent_identical_uploads_one_succeeds_one_fails() -> No
             ("file", ("photo.png", "image/png", image_bytes())),
         ]
     )
-    store.fail_memory_links = 5
     responses = await asyncio.gather(
         *(
             app.handlers.contributor_memory_media(
@@ -462,7 +482,7 @@ async def test_media_concurrent_identical_uploads_one_succeeds_one_fails() -> No
             for _ in range(2)
         )
     )
-    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert [response.status_code for response in responses] == [200, 200]
     stored = await store.find_async("memories", memory_id, "c1")
     assert stored is not None
     assert stored.get("photoMedia", {}).get("blobName", "").startswith(f"{memory_id}/")
@@ -477,7 +497,7 @@ async def test_media_concurrent_identical_uploads_one_succeeds_one_fails() -> No
     assert retrieved.status_code == 200
 
 
-async def test_media_partial_derivative_failure_cleans_only_new_blobs() -> None:
+async def test_media_partial_derivative_failure_defers_cleanup_without_deleting() -> None:
     class PartialFailureBlobStore(InMemoryMediaBlobStore):
         def __init__(self) -> None:
             super().__init__()
@@ -507,7 +527,8 @@ async def test_media_partial_derivative_failure_cleans_only_new_blobs() -> None:
         pass
     else:
         raise AssertionError("partial failure was not raised")
-    assert blobs._blobs == {}
+    assert ("photos", "m-partial/" + hashlib.sha256(photo).hexdigest() + ".png") in blobs._blobs
+    assert len(blobs._blobs) == 2
 
     blobs.fail_thumbnail = False
     existing = await service.store_media_async("m-existing", "photo.png", "image/png", photo)
@@ -648,7 +669,7 @@ async def test_update_recovers_after_completion_failure_and_preserves_intervenin
     assert committed is not None
     assert committed["text"] == "Committed update"
     assert committed["tags"] == ["new"]
-    assert committed.get("idempotencyDigest")
+    assert committed.get("idempotencyEvidence")
     pending = await store.list_async("idempotencyKeys", {"userId": "subject-1"})
     assert pending and pending[0]["status"] == "pending"
 
@@ -718,6 +739,47 @@ async def test_create_recovers_after_completion_failure() -> None:
     assert retried_create.status_code == 201
     assert json.loads(retried_create.text)["id"] == created_memories[0]["id"]
     assert len(await store.list_async("memories", {"chronicleId": "c1"})) == 1
+
+
+async def test_create_recovery_evidence_survives_subsequent_keyed_update() -> None:
+    store = FlakyIdempotencyStore()
+    store.fail_idempotency_completion = False
+    await seed(store)
+    await add_grant(store)
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    collection_path = "https://api.test/api/v1/chronicles/c1/memories"
+    headers = bearer(
+        token(),
+        **{"Content-Type": "application/json", "Idempotency-Key": "delayed-create"},
+    )
+    store.fail_idempotency_completion = True
+    failed = await app.handlers.contributor_memories_collection(
+        BffHttpRequest("POST", collection_path, headers, b'{"text":"Initial create"}')
+    )
+    assert failed.status_code == 500
+    created = await store.find_versioned_async(
+        "memories", (await store.list_async("memories", {"chronicleId": "c1"}))[0]["id"], "c1"
+    )
+    assert created is not None
+    update = await patch_memory(
+        app,
+        token(),
+        f"{collection_path}/{created.document['id']}",
+        b'{"text":"Updated after create"}',
+        if_match=f'"{created.version}"',
+        idempotency_key="after-create",
+    )
+    assert update.status_code == 200
+    delayed = await app.handlers.contributor_memories_collection(
+        BffHttpRequest("POST", collection_path, headers, b'{"text":"Initial create"}')
+    )
+    assert delayed.status_code == 201, delayed.text
+    assert json.loads(delayed.text)["text"] == "Updated after create"
+    assert json.loads(delayed.text)["id"] == created.document["id"]
+    memories = await store.list_async("memories", {"chronicleId": "c1"})
+    assert len(memories) == 1
+    assert len(memories[0]["idempotencyEvidence"]) == 2
 
 
 async def test_media_recovers_after_completion_failure() -> None:
@@ -843,6 +905,65 @@ async def test_historical_date_filters_use_effective_date_and_consistent_paging(
             "date": "2026-01-31",
             "createdAt": "2025-01-01T12:00:00+00:00",
         },
+        {
+            **base,
+            "id": "nonleap-callback",
+            "date": "2025-02-29",
+            "createdAt": "2026-01-22T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "century-callback",
+            "date": "1900-02-29",
+            "createdAt": "2026-01-23T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "april-callback",
+            "date": "2026-04-31",
+            "createdAt": "2026-01-24T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "malformed-short",
+            "date": "2026-1-5",
+            "createdAt": "2026-01-25T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "malformed-day",
+            "date": "2026-02-30",
+            "createdAt": "2026-01-26T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "date-timestamp-legacy",
+            "date": "2026-01-15T00:00:00Z",
+            "createdAt": "2026-01-27T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "leap-valid",
+            "date": "2024-02-29",
+            "createdAt": "2025-01-01T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "leap-century-valid",
+            "date": "2000-02-29",
+            "createdAt": "2019-01-01T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "valid-date-bad-created",
+            "date": "2026-01-30",
+            "createdAt": "2026-02-30T12:00:00+00:00",
+        },
+        {
+            **base,
+            "id": "missing-date-bad-created",
+            "createdAt": "2026-02-30T12:00:00+00:00",
+        },
     ]
     for document in documents:
         await store.upsert_async("memories", document)
@@ -852,35 +973,47 @@ async def test_historical_date_filters_use_effective_date_and_consistent_paging(
     first_page = await app.handlers.contributor_memories_collection(
         BffHttpRequest(
             "GET",
-            f"{path}?from=2026-01-01&to=2026-01-31&limit=2&offset=0",
+            f"{path}?from=2026-01-01&to=2026-01-31&limit=3&offset=0",
             bearer(token()),
         )
     )
     assert first_page.status_code == 200
     payload = json.loads(first_page.text)
-    assert payload["total"] == 5
+    assert payload["total"] == 12
     assert payload["hasMore"] is True
-    assert [item["id"] for item in payload["items"]] == ["boundary-start", "invalid-date"]
+    assert [item["id"] for item in payload["items"]] == [
+        "boundary-start",
+        "valid-date-bad-created",
+        "date-timestamp-legacy",
+    ]
     second_page = await app.handlers.contributor_memories_collection(
         BffHttpRequest(
             "GET",
-            f"{path}?from=2026-01-01&to=2026-01-31&limit=2&offset=2",
+            f"{path}?from=2026-01-01&to=2026-01-31&limit=3&offset=3",
             bearer(token()),
         )
     )
     second_payload = json.loads(second_page.text)
-    assert [item["id"] for item in second_payload["items"]] == ["missing-date", "boundary-end"]
+    assert [item["id"] for item in second_payload["items"]] == [
+        "malformed-day",
+        "malformed-short",
+        "april-callback",
+    ]
     assert second_payload["hasMore"] is True
-    third_page = await app.handlers.contributor_memories_collection(
+    final_page = await app.handlers.contributor_memories_collection(
         BffHttpRequest(
             "GET",
-            f"{path}?from=2026-01-01&to=2026-01-31&limit=2&offset=4",
+            f"{path}?from=2026-01-01&to=2026-01-31&limit=3&offset=9",
             bearer(token()),
         )
     )
-    third_payload = json.loads(third_page.text)
-    assert [item["id"] for item in third_payload["items"]] == ["created-old"]
-    assert third_payload["hasMore"] is False
+    final_payload = json.loads(final_page.text)
+    assert [item["id"] for item in final_payload["items"]] == [
+        "missing-date",
+        "boundary-end",
+        "created-old",
+    ]
+    assert final_payload["hasMore"] is False
     historical = await app.handlers.contributor_memories_collection(
         BffHttpRequest(
             "GET",
@@ -898,3 +1031,168 @@ async def test_historical_date_filters_use_effective_date_and_consistent_paging(
         )
     )
     assert [item["id"] for item in json.loads(boundary.text)["items"]] == ["boundary-start"]
+    leap = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "GET",
+            f"{path}?from=2024-02-29&to=2024-02-29",
+            bearer(token()),
+        )
+    )
+    assert [item["id"] for item in json.loads(leap.text)["items"]] == ["leap-valid"]
+    assert json.loads(leap.text)["total"] == 1
+    century_leap = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "GET",
+            f"{path}?from=2000-02-29&to=2000-02-29",
+            bearer(token()),
+        )
+    )
+    assert [item["id"] for item in json.loads(century_leap.text)["items"]] == ["leap-century-valid"]
+    assert json.loads(century_leap.text)["total"] == 1
+
+
+async def test_two_clients_same_key_have_distinct_memory_ids_and_journals() -> None:
+    store = InMemoryBffCosmosStore()
+    await seed(store)
+    await add_grant(store, client_id="client-a", scopes=ALL_SCOPES, grant_id="grant-a")
+    await add_grant(store, client_id="client-b", scopes=ALL_SCOPES, grant_id="grant-b")
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    path = "https://api.test/api/v1/chronicles/c1/memories"
+    body = b'{"text":"Shared key across clients"}'
+    client_a = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "POST",
+            path,
+            bearer(token("subject-1", "client-a"), **{"Idempotency-Key": "shared-key"}),
+            body,
+        )
+    )
+    client_b = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "POST",
+            path,
+            bearer(token("subject-1", "client-b"), **{"Idempotency-Key": "shared-key"}),
+            body,
+        )
+    )
+    assert client_a.status_code == 201 and client_b.status_code == 201
+    id_a = json.loads(client_a.text)["id"]
+    id_b = json.loads(client_b.text)["id"]
+    assert id_a != id_b
+    memories = await store.list_async("memories", {"chronicleId": "c1"})
+    assert {item["id"] for item in memories} == {id_a, id_b}
+    journals = await store.list_async("idempotencyKeys", {"userId": "subject-1"})
+    assert len(journals) == 2
+    assert len({item["id"] for item in journals}) == 2
+    replay_a = await app.handlers.contributor_memories_collection(
+        BffHttpRequest(
+            "POST",
+            path,
+            bearer(token("subject-1", "client-a"), **{"Idempotency-Key": "shared-key"}),
+            body,
+        )
+    )
+    assert replay_a.status_code == 201
+    assert json.loads(replay_a.text)["id"] == id_a
+
+
+async def _journal_for(store: FlakyIdempotencyStore, key: str) -> dict[str, Any]:
+    journals = await store.list_async("idempotencyKeys", {"userId": "subject-1"})
+    return next(item for item in journals if item["key"] == key)
+
+
+async def _prepare_keyed_recovery_scenario():
+    store = FlakyIdempotencyStore()
+    store.fail_idempotency_completion = False
+    await seed(store)
+    await add_grant(store)
+    token, verifier = token_fixture()
+    app = make_app(store, verifier)
+    memory, original_etag = await create_memory(app, token())
+    memory_id = memory["id"]
+    path = f"https://api.test/api/v1/chronicles/c1/memories/{memory_id}"
+    first_body = b'{"text":"First keyed","tags":["first"]}'
+    store.fail_idempotency_completion = True
+    failed_first = await patch_memory(
+        app, token(), path, first_body, if_match=original_etag, idempotency_key="keyed-one"
+    )
+    assert failed_first.status_code == 500
+    committed = await store.find_async("memories", memory_id, "c1")
+    assert committed is not None
+    journal_one = await _journal_for(store, "keyed-one")
+    evidence = committed.get("idempotencyEvidence")
+    assert isinstance(evidence, dict)
+    assert evidence[journal_one["id"]] == journal_one["requestDigest"]
+    after_first = await store.find_versioned_async("memories", memory_id, "c1")
+    assert after_first is not None
+    second = await patch_memory(
+        app,
+        token(),
+        path,
+        b'{"text":"Second keyed","tags":["second"]}',
+        if_match=f'"{after_first.version}"',
+        idempotency_key="keyed-two",
+    )
+    assert second.status_code == 200, second.text
+    journal_two = await _journal_for(store, "keyed-two")
+    intervening = await patch_memory(
+        app, token(), path, b'{"topic":"intervening"}', if_match=second.headers["ETag"]
+    )
+    assert intervening.status_code == 200
+    return store, app, token, memory_id, path, first_body, original_etag, journal_one, journal_two
+
+
+async def test_keyed_updates_append_recovery_evidence_without_overwriting() -> None:
+    (
+        store,
+        _app,
+        _token,
+        memory_id,
+        _path,
+        _first_body,
+        _original_etag,
+        journal_one,
+        journal_two,
+    ) = await _prepare_keyed_recovery_scenario()
+    committed = await store.find_async("memories", memory_id, "c1")
+    assert committed is not None
+    evidence = committed["idempotencyEvidence"]
+    assert evidence[journal_one["id"]] == journal_one["requestDigest"]
+    assert evidence[journal_two["id"]] == journal_two["requestDigest"]
+    assert committed["text"] == "Second keyed"
+    assert committed["topic"] == "intervening"
+
+
+async def test_delayed_retry_recovers_using_retained_recovery_evidence() -> None:
+    (
+        store,
+        app,
+        token,
+        memory_id,
+        path,
+        first_body,
+        original_etag,
+        journal_one,
+        _journal_two,
+    ) = await _prepare_keyed_recovery_scenario()
+    delayed = await patch_memory(
+        app, token(), path, first_body, if_match=original_etag, idempotency_key="keyed-one"
+    )
+    assert delayed.status_code == 200, delayed.text
+    recovered = json.loads(delayed.text)
+    assert recovered["text"] == "Second keyed"
+    assert recovered["tags"] == ["second"]
+    assert recovered["topic"] == "intervening"
+    current = await store.find_versioned_async("memories", memory_id, "c1")
+    assert current is not None and delayed.headers["ETag"] == f'"{current.version}"'
+    recovered_journal = await _journal_for(store, "keyed-one")
+    assert recovered_journal["status"] == "completed"
+    assert recovered_journal["resourceVersion"] == current.version
+    assert recovered_journal["requestDigest"] == journal_one["requestDigest"]
+    audit = await store.list_async("auditEvents", {"householdId": "h1"})
+    serialized = json.dumps(audit)
+    assert "First keyed" not in serialized and "Second keyed" not in serialized
+    assert any(
+        item["operation"] == "memories.update" and item["statusCode"] == 200 for item in audit
+    )

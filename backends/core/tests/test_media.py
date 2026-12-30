@@ -290,3 +290,88 @@ def test_media_storage_configuration_selects_identity_connection_and_fallback(mo
     client = MediaStorageConfiguration.create_client({"AzureWebJobsStorage__accountName": "acct"})
     assert client is not None
     assert created[-1][2] == "default"
+
+
+class _SharedBlobBackend:
+    def __init__(self) -> None:
+        self.blobs: dict[tuple[str, str], bytes] = {}
+
+    async def upload_blob_async(
+        self,
+        container: str,
+        blob_name: str,
+        data: bytes,
+        content_type: str,
+        metadata=None,
+        overwrite: bool = False,
+    ) -> bool:
+        del content_type, metadata
+        key = (container, blob_name)
+        if key in self.blobs and not overwrite:
+            return False
+        self.blobs[key] = bytes(data)
+        return True
+
+    async def get_blob_async(self, container: str, blob_name: str) -> bytes | None:
+        return self.blobs.get((container, blob_name))
+
+    async def delete_blob_async(self, container: str, blob_name: str) -> None:
+        self.blobs.pop((container, blob_name), None)
+
+
+class _IndependentBlobStore:
+    def __init__(self, backend: _SharedBlobBackend, *, fail_thumbnail: bool = False) -> None:
+        self._backend = backend
+        self.fail_thumbnail = fail_thumbnail
+        self.before_thumbnail_failure = None
+
+    async def upload_blob_async(
+        self,
+        container: str,
+        blob_name: str,
+        data: bytes,
+        content_type: str,
+        metadata=None,
+        overwrite: bool = False,
+    ) -> bool:
+        if self.fail_thumbnail and blob_name.endswith("thumbnail.jpg"):
+            hook = self.before_thumbnail_failure
+            self.before_thumbnail_failure = None
+            if hook is not None:
+                await hook()
+            raise RuntimeError("thumbnail storage failed")
+        return await self._backend.upload_blob_async(
+            container, blob_name, data, content_type, metadata, overwrite
+        )
+
+    async def get_blob_async(self, container: str, blob_name: str) -> bytes | None:
+        return await self._backend.get_blob_async(container, blob_name)
+
+    async def delete_blob_async(self, container: str, blob_name: str) -> None:
+        await self._backend.delete_blob_async(container, blob_name)
+
+
+async def test_independent_storage_services_do_not_delete_concurrently_uploaded_media() -> None:
+    backend = _SharedBlobBackend()
+    store_a = _IndependentBlobStore(backend, fail_thumbnail=True)
+    store_b = _IndependentBlobStore(backend)
+    service_a = MediaStorageService(store_a)
+    service_b = MediaStorageService(store_b)
+    photo = image_bytes("PNG", (120, 90))
+    concurrent: dict[str, object] = {}
+
+    async def complete_from_independent_instance() -> None:
+        concurrent["stored"] = await service_b.store_media_async(
+            "m1", "photo.png", "image/png", photo
+        )
+
+    store_a.before_thumbnail_failure = complete_from_independent_instance
+    with pytest.raises(RuntimeError, match="thumbnail storage failed"):
+        await service_a.store_media_async("m1", "photo.png", "image/png", photo)
+
+    stored_b = concurrent["stored"]
+    assert isinstance(stored_b, object)
+    assert await service_b.read_media_async(PHOTO_CONTAINER, stored_b.descriptor.blob_name) == photo
+    for blob_name in stored_b.derived_blobs.values():
+        assert await service_b.read_media_async(DERIVED_CONTAINER, blob_name) is not None
+    assert len(backend.blobs) == 3

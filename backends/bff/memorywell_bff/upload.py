@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 from memorywell_core.errors import InvalidOperationError
 from memorywell_core.media import (
@@ -22,7 +20,7 @@ from memorywell_core.media import (
 from memorywell_core.security import AuthenticatedPrincipal
 
 from .authorization import BffAuthorizationService
-from .models import BffResult, is_deleted, read_string
+from .models import BffResult, is_deleted, merge_idempotency_evidence, read_string
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
@@ -167,7 +165,7 @@ class BffUploadService:
         content_type: str | None,
         body: bytes,
         *,
-        idempotency_digest: str | None = None,
+        idempotency_evidence: Mapping[str, str] | None = None,
     ) -> BffResult:
         if principal is None:
             return _json_error(401, "Unauthorized")
@@ -190,21 +188,6 @@ class BffUploadService:
         )
         if target_error is not None:
             return target_error
-        content_hash = hashlib.sha256(form.file.data).hexdigest()
-        guard = getattr(self._media_storage, "upload_scope", None)
-        if callable(guard):
-            scope = cast(Callable[[str, str], AbstractAsyncContextManager[None]], guard)
-            async with scope(memory_id, content_hash):
-                return await self._store_and_finish(
-                    form.file,
-                    form.fields,
-                    principal,
-                    memory_id,
-                    chronicle_id,
-                    household_id,
-                    decision,
-                    idempotency_digest,
-                )
         return await self._store_and_finish(
             form.file,
             form.fields,
@@ -213,7 +196,7 @@ class BffUploadService:
             chronicle_id,
             household_id,
             decision,
-            idempotency_digest,
+            idempotency_evidence,
         )
 
     async def _store_and_finish(
@@ -225,7 +208,7 @@ class BffUploadService:
         chronicle_id: str | None,
         household_id: str | None,
         decision: dict[str, Any],
-        idempotency_digest: str | None,
+        idempotency_evidence: Mapping[str, str] | None,
     ) -> BffResult:
         try:
             stored = await self._store_media(
@@ -249,7 +232,7 @@ class BffUploadService:
             chronicle_id,
             household_id,
             decision,
-            idempotency_digest,
+            idempotency_evidence,
         )
 
     async def _authorize_target_memory(
@@ -281,7 +264,7 @@ class BffUploadService:
         chronicle_id: str | None,
         household_id: str | None,
         decision: dict[str, Any],
-        idempotency_digest: str | None = None,
+        idempotency_evidence: Mapping[str, str] | None = None,
     ) -> BffResult:
         _ = decision
         link_error = await self._link_memory_or_error(
@@ -290,25 +273,12 @@ class BffUploadService:
             memory_id,
             chronicle_id,
             household_id,
-            idempotency_digest,
+            idempotency_evidence,
         )
         if link_error is not None:
             await self._discard_stored(stored, memory_id, chronicle_id)
             return link_error
         return _json_result(200, self._response_payload(stored, status="stored"))
-
-    async def _stored_media_referenced(
-        self,
-        stored: StoredMedia,
-        memory_id: str | None,
-        chronicle_id: str | None,
-    ) -> bool:
-        if self._store is None or not getattr(self._store, "is_configured", False):
-            return False
-        if not memory_id or not chronicle_id:
-            return False
-        memory = await self._store.find_async("memories", memory_id, chronicle_id)
-        return isinstance(memory, Mapping) and _memory_references_media(memory, stored)
 
     async def _discard_stored(
         self,
@@ -316,19 +286,11 @@ class BffUploadService:
         memory_id: str | None = None,
         chronicle_id: str | None = None,
     ) -> None:
-        if self._media_storage is None:
-            return
-        if await self._stored_media_referenced(stored, memory_id, chronicle_id):
-            return
-        try:
-            deleter = getattr(self._media_storage, "delete_created_media_async", None)
-            if callable(deleter):
-                delete_created = cast(Callable[[StoredMedia], Awaitable[Any]], deleter)
-                await delete_created(stored)
-            else:
-                await self._media_storage.delete_stored_media_async(stored)
-        except Exception:
-            return
+        # Cross-instance reference safety cannot be guaranteed by process-local
+        # locks or read-then-delete checks. Leave unlinked content-addressed
+        # blobs for conservative deferred cleanup instead of risking media loss.
+        _ = stored, memory_id, chronicle_id
+        return
 
     async def _authorize_scope(
         self,
@@ -404,7 +366,7 @@ class BffUploadService:
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
-        idempotency_digest: str | None = None,
+        idempotency_evidence: Mapping[str, str] | None = None,
     ) -> BffResult | None:
         try:
             linked = await self._link_memory(
@@ -413,7 +375,7 @@ class BffUploadService:
                 memory_id,
                 chronicle_id,
                 household_id,
-                idempotency_digest,
+                idempotency_evidence,
             )
         except PermissionError:
             return _json_error(403, "Forbidden")
@@ -430,7 +392,7 @@ class BffUploadService:
         memory_id: str,
         chronicle_id: str | None,
         household_id: str | None,
-        idempotency_digest: str | None = None,
+        idempotency_evidence: Mapping[str, str] | None = None,
     ) -> bool:
         if self._store is None or not getattr(self._store, "is_configured", False):
             return True
@@ -458,7 +420,7 @@ class BffUploadService:
                 media_document,
                 memory_id,
                 household_id,
-                idempotency_digest,
+                idempotency_evidence,
             )
             candidate.pop("_etag", None)
             replaced = await self._store.replace_if_version_async(
@@ -477,11 +439,11 @@ class BffUploadService:
         media_document: dict[str, Any],
         memory_id: str,
         household_id: str | None,
-        idempotency_digest: str | None = None,
+        idempotency_evidence: Mapping[str, str] | None = None,
     ) -> dict[str, Any]:
         updated = dict(memory)
-        if idempotency_digest:
-            updated["idempotencyDigest"] = idempotency_digest
+        if idempotency_evidence:
+            merge_idempotency_evidence(updated, idempotency_evidence)
         if stored.descriptor.kind is MediaKind.PHOTO:
             updated["photoMedia"] = media_document
             updated["photoUrl"] = f"/api/media/{memory_id}?kind=photo&variant=display"
@@ -530,24 +492,6 @@ class BffUploadService:
         if stored.derived_blobs:
             payload["derived"] = dict(stored.derived_blobs)
         return payload
-
-
-def _memory_references_media(memory: Mapping[str, Any], stored: StoredMedia) -> bool:
-    content_hash = stored.descriptor.content_hash
-    blob_names = {
-        stored.descriptor.blob_name,
-        *stored.derived_blobs.values(),
-    }
-    for field in ("photoMedia", "audioMedia"):
-        media = memory.get(field)
-        if not isinstance(media, Mapping):
-            continue
-        if media.get("contentHash") == content_hash:
-            return True
-        blob_name = media.get("blobName")
-        if isinstance(blob_name, str) and blob_name in blob_names:
-            return True
-    return False
 
 
 async def _sleep(delay: float) -> None:

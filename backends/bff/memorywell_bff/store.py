@@ -25,6 +25,8 @@ from memorywell_core.security import MemoryWellRole
 from memorywell_core.time_util import iso, utc_now
 
 from .models import (
+    CALENDAR_DATE_PATTERN,
+    CALENDAR_TIMESTAMP_PATTERN,
     BffEntities,
     BffVersionedDocument,
     MemoryCollectionQuery,
@@ -856,16 +858,6 @@ def _in_memory_search_matches(document: Mapping[str, Any], query: MemoryCollecti
     )
 
 
-def _cosmos_date_shape(field: str) -> str:
-    return (
-        f"(IS_DEFINED({field}) AND IS_STRING({field}) AND LENGTH({field}) >= 10 "
-        f"AND SUBSTRING({field}, 4, 1) = '-' AND SUBSTRING({field}, 7, 1) = '-' "
-        f"AND SUBSTRING({field}, 0, 4) >= '0001' AND SUBSTRING({field}, 0, 4) <= '9999' "
-        f"AND SUBSTRING({field}, 5, 2) >= '01' AND SUBSTRING({field}, 5, 2) <= '12' "
-        f"AND SUBSTRING({field}, 8, 2) >= '01' AND SUBSTRING({field}, 8, 2) <= '31')"
-    )
-
-
 def _memory_search_conditions(
     query: MemoryCollectionQuery,
     conditions: list[str],
@@ -883,8 +875,18 @@ def _memory_search_conditions(
         parameters.append({"name": "@tagFilter", "value": query.tag_filter.casefold()})
     has_date_bounds = query.date_from is not None or query.date_to is not None
     if has_date_bounds:
-        valid_date = _cosmos_date_shape("c.date")
-        valid_created = _cosmos_date_shape("c.createdAt")
+        valid_date = (
+            "(IS_DEFINED(c.date) AND IS_STRING(c.date) "
+            "AND REGEXMATCH(c.date, @calendarDatePattern))"
+        )
+        valid_created = (
+            "(IS_DEFINED(c.createdAt) AND IS_STRING(c.createdAt) "
+            "AND REGEXMATCH(c.createdAt, @calendarTimestampPattern))"
+        )
+        parameters.append({"name": "@calendarDatePattern", "value": CALENDAR_DATE_PATTERN})
+        parameters.append(
+            {"name": "@calendarTimestampPattern", "value": CALENDAR_TIMESTAMP_PATTERN}
+        )
         date_clause: list[str] = []
         created_clause: list[str] = []
         if query.date_from is not None:
