@@ -19,6 +19,11 @@ shared by provisioning and publishing.
 | `memwell owner bootstrap\|status\|repair`                            | Manage the explicit initial-owner bootstrap record and guarded recovery.                                                           |
 | `memwell cost`, `seed`, `verify-seed`, `generate-env`, `clear-cache` | Operational helpers with their existing flags and cache semantics.                                                                 |
 
+Commands load `.env` from the repository root and expose its entries to
+runtime configuration lookups (for example `ENTRA_*`, `MEMWELL_*`,
+`CORS_ALLOWED_ORIGINS` and `INTEGRATION_ALLOWED_*`); values already present in
+the process environment take precedence.
+
 Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 `--verbose`, and `--help`. Provision adds `--action create|what-if`,
 `--deployment-mode`, `--only`, `--bicep-only`, `--ignore-cache` (aliases
@@ -48,6 +53,16 @@ secrets) and mocked-response tests in CI:
   provenance-checked environment outputs. Supplied/recorded client IDs are
   preserved; missing configured app IDs and duplicate names fail closed instead
   of creating replacements.
+- When the Azure CLI token lacks the required delegated Graph permissions but
+  has app-management scopes (`Application.ReadWrite.All` and
+  `AppRoleAssignment.ReadWrite.All`), an authorized bootstrap creates/reuses a
+  dedicated `<env>` operator app registration with Microsoft Graph application
+  permissions, generates a local certificate stored beside outputs with mode
+  `0600`, and uses an app-only token. Repeated runs reuse the recorded
+  `identity.operatorClientId` and certificate; dry-run remains read-only and
+  reports the missing permissions instead of mutating. Pre-provisioned
+  credentials may also be supplied with `ENTRA_OPERATOR_CLIENT_ID` and
+  `ENTRA_OPERATOR_CERTIFICATE`.
 - `identity reconcile` (requires `--authorize` unless `--dry-run`) reads the
   current SWA origin from `--web-origin`, `MEMORYWELL_WEB_ORIGIN`, or
   provisioning outputs, updates only SPA redirect/logout URLs, removes obsolete
@@ -55,12 +70,20 @@ secrets) and mocked-response tests in CI:
   and preserves owner-managed custom URLs. `provision env --reconcile-identity`
   invokes this explicitly after SWA provisioning; routine provisioning never
   mutates Graph without the flag.
+- `identity bootstrap` and `identity reconcile` apply `SUBSCRIPTION_ID` from
+  `.env` with `az account set --subscription` before Microsoft Graph calls;
+  `az login --tenant <external-tenant-id>` is still required so the tenant
+  token matches `ENTRA_TENANT_ID`. `--dry-run` and `identity status` do not
+  change the active subscription.
 - `identity status [--json]` reads local persisted identity state only (no
   Graph calls).
 - Dry runs still perform read-only token/discovery/Graph inspection but fail
   closed on any mutation attempt and never write outputs. Identity outputs are
   consumed automatically by `provision`/`publish web` when explicit ENTRA
-  environment values are absent.
+  environment values are absent. Create provisioning runs that will publish
+  web validate these identity prerequisites before any Azure mutation and fail
+  fast with bootstrap/override guidance instead of deploying and then failing
+  at web publish.
 
 Required Graph permissions, initial owner setup and lifecycle/teardown rules
 live in [AUTH_IDENTITY.md](AUTH_IDENTITY.md); teardown refuses resource groups

@@ -150,6 +150,24 @@ az login --tenant '<external-tenant-id>'
    derived when BFF outputs are present; `mcpAuthorizationServers` defaults to
    the discovered issuer.
 
+`identity bootstrap` and `identity reconcile` select `SUBSCRIPTION_ID` from
+`.env` with `az account set --subscription` before Graph calls; `--dry-run` and
+`identity status` remain read-only and leave the active subscription unchanged.
+Signing in to the target External ID tenant with
+`az login --tenant <external-tenant-id>` is still required for Graph tokens.
+
+When the Azure CLI token lacks the required delegated Graph permissions but has
+`Application.ReadWrite.All` and `AppRoleAssignment.ReadWrite.All`, an authorized
+`identity bootstrap` automatically creates/reuses a dedicated
+`memorywell-<env>-operator` app registration with the required Graph
+application permissions, generates a certificate stored beside the environment
+outputs (`identity-operator.pem`, mode `0600`), and authenticates with an
+app-only client-assertion token. Operator client/app state is saved in
+`identity.operatorClientId`/`operatorAppObjectId`/`operatorServicePrincipalId`
+and reused idempotently; a pre-created operator app can also be supplied via
+`ENTRA_OPERATOR_CLIENT_ID` + `ENTRA_OPERATOR_CERTIFICATE`. Dry-run never creates
+the operator app or certificate and reports the missing permissions instead.
+
 `identity reconcile` only updates the SPA redirect/logout URLs: it adds the
 current deployed HTTPS SWA origin, removes obsolete MemoryWell-managed URLs
 (previously tracked managed URLs and `*.azurestaticapps.net` origins), and
@@ -164,11 +182,11 @@ permissions and Entra roles needed for the requested operation (no client
 secret is stored by the CLI; prefer `az login --tenant <tenant-id>` with MFA or
 a federated/certificate service principal through Azure CLI):
 
-| Operation                                   | Delegated Microsoft Graph permissions                                                                                                                                                                                                                                                      | Entra role(s)                                                                                                                                                             |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read-only discovery (`--dry-run`, `status`) | `IdentityProvider.Read.All`, `EventListener.Read.All` (plus `Application.Read.All` for existing app checks; `Organization.Read.All` unless `ENTRA_TENANT_DOMAIN`/issuer is supplied)                                                                                                       | Application Reader / External ID User Flow Administrator read scope                                                                                                       |
-| `identity bootstrap`                        | `Application.ReadWrite.All`, `ServicePrincipal.ReadWrite.All` (or `Application.ReadWrite.All` where sufficient), `DelegatedPermissionGrant.ReadWrite.All`, `EventListener.ReadWrite.All`, `IdentityProvider.Read.All`; `Organization.Read.All` only when deriving the domain automatically | Application Administrator or Cloud Application Administrator; External ID User Flow Administrator; consent requires an administrator allowed to grant tenant-wide consent |
-| `identity reconcile`                        | `Application.ReadWrite.All`                                                                                                                                                                                                                                                                | Application Administrator or Cloud Application Administrator (or ownership of the SPA registration)                                                                       |
+| Operation                                   | Delegated Microsoft Graph permissions                                                                                                                                                                                                                             | Entra role(s)                                                                                                                                                             |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read-only discovery (`--dry-run`, `status`) | `IdentityProvider.Read.All`, `EventListener.Read.All` (plus `Application.Read.All` for existing app checks; `Organization.Read.All` unless `ENTRA_TENANT_DOMAIN`/issuer is supplied)                                                                              | Application Reader / External ID User Flow Administrator read scope                                                                                                       |
+| `identity bootstrap`                        | `Application.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, `AppRoleAssignment.ReadWrite.All` (operator app fallback), `EventListener.ReadWrite.All`, `IdentityProvider.Read.All`; `Organization.Read.All` only when deriving the domain automatically | Application Administrator or Cloud Application Administrator; External ID User Flow Administrator; consent requires an administrator allowed to grant tenant-wide consent |
+| `identity reconcile`                        | `Application.ReadWrite.All`                                                                                                                                                                                                                                       | Application Administrator or Cloud Application Administrator (or ownership of the SPA registration)                                                                       |
 
 No `*` wildcard permissions, no SMS/premium authentication, no paid M2M flow
 and no client secrets are required. Permission or configuration failures fail
@@ -226,7 +244,10 @@ to `--authorize` before any administrator consent grant is created or changed.
    `./tools/shims/memwell identity reconcile --authorize` (or provision with
    `--reconcile-identity`) after any SWA hostname change. Provisioning/publish
    consume `identity.*` outputs automatically and invalidate the functions
-   fingerprint when settings change.
+   fingerprint when settings change. Create provisioning validates these web
+   identity prerequisites before mutating Azure and fails fast with bootstrap
+   guidance when they are missing; partial (`--only foundation|databases`) or
+   `--bicep-only` runs are unaffected.
 5. Confirm live browser login/logout with a synthetic account, API bearer token
    validation and household isolation only after explicit owner approval.
    Live tenant creation/configuration, administrator consent and identity

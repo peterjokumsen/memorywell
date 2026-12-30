@@ -11,6 +11,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
 )
 
 const (
@@ -221,6 +222,35 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 		inputs = append(inputs, name+"="+o.lookupSetting(outputs, name))
 	}
 	return o.infraFingerprint(inputs...)
+}
+
+const webIdentityPrerequisiteGuidance = "Run ./tools/shims/memwell identity bootstrap --authorize --admin-consent (or set ENTRA_EXTERNAL_ID_ISSUER, ENTRA_API_CLIENT_ID and ENTRA_SPA_CLIENT_ID), then retry provisioning."
+
+// webPublishRequested reports whether this create run will publish the web
+// shell, which requires generated OIDC runtime configuration.
+func (o *Options) webPublishRequested() bool {
+	return o.Action == "create" && !o.BicepOnly && o.DeploymentMode == "all" &&
+		(o.Only == "" || o.Only == "functions")
+}
+
+// validateWebPublishPrerequisites fails before any Azure mutation when a run
+// that publishes web cannot generate the required browser runtime config.
+func (o *Options) validateWebPublishPrerequisites() error {
+	if !o.webPublishRequested() {
+		return nil
+	}
+	return publish.ValidateWebRuntimeAuth(o.Lookup, o.loadOutputs())
+}
+
+func (o *Options) reportWebPublishPrerequisiteFailure(err error) {
+	o.Log.Error(err.Error())
+	o.Log.Error(webIdentityPrerequisiteGuidance)
+	o.setUnattachedFailureWithNextStep(
+		"Provisioning environment",
+		1,
+		"missing Entra External ID web configuration: "+err.Error(),
+		webIdentityPrerequisiteGuidance,
+	)
 }
 
 // ProvisionFoundation deploys the environment foundation.

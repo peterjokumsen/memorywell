@@ -18,6 +18,8 @@ const (
 	CommandBootstrap = "bootstrap"
 	CommandReconcile = "reconcile"
 	CommandStatus    = "status"
+
+	identityHTTPRequestTimeout = 120 * time.Second
 )
 
 // Options are the dependencies and flags for one identity command invocation.
@@ -35,6 +37,7 @@ type Options struct {
 	JSON         bool
 	Lookup       func(string) string
 	Now          func() time.Time
+	Sleep        func(time.Duration)
 }
 
 func (o *Options) setDefaults() {
@@ -45,10 +48,13 @@ func (o *Options) setDefaults() {
 		o.Lookup = os.Getenv
 	}
 	if o.HTTP == nil {
-		o.HTTP = &httpClient{timeout: 15 * time.Second}
+		o.HTTP = &httpClient{timeout: identityHTTPRequestTimeout}
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Sleep == nil {
+		o.Sleep = time.Sleep
 	}
 }
 
@@ -61,7 +67,7 @@ func (o *Options) lookup(name string) string {
 
 func (o *Options) httpClient() HTTPDoer {
 	if o.HTTP == nil {
-		o.HTTP = &httpClient{timeout: 15 * time.Second}
+		o.HTTP = &httpClient{timeout: identityHTTPRequestTimeout}
 	}
 	return o.HTTP
 }

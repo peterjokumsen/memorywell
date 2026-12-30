@@ -73,6 +73,13 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	if ownsView {
 		opts.ensureView(ctx, "env")
 	}
+	if err := opts.validateWebPublishPrerequisites(); err != nil {
+		opts.reportWebPublishPrerequisiteFailure(err)
+		if ownsView {
+			opts.finishView(1)
+		}
+		return 1
+	}
 	opts.runAzAccountSet(ctx)
 	rc := provisionEnvironmentPhases(ctx, opts)
 	if rc == 0 {
@@ -232,6 +239,10 @@ func ownerSkipReason(opts Options) string {
 }
 
 func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
+	o.setUnattachedFailureWithNextStep(phase, rc, reason, "fix the configuration error shown above, then retry the failed stage.")
+}
+
+func (o *Options) setUnattachedFailureWithNextStep(phase string, rc int, reason, nextStep string) {
 	if o.view == nil {
 		reportFailure(*o, rc, nil, "provision-env")
 		return
@@ -241,7 +252,7 @@ func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
 			PhaseTitle: phase,
 			Reason:     reason,
 			ExitCode:   rc,
-			NextStep:   "fix the configuration error shown above, then retry the failed stage.",
+			NextStep:   nextStep,
 		})
 	}
 }
@@ -257,6 +268,16 @@ func ProvisionAll(ctx context.Context, opts Options) int {
 	ownsView := opts.view == nil
 	if ownsView {
 		opts.ensureView(ctx, "all")
+	}
+	if err := opts.validateWebPublishPrerequisites(); err != nil {
+		opts.reportWebPublishPrerequisiteFailure(err)
+		if opts.view != nil {
+			opts.view.AddFailureContext("Shared deployment was not started because the environment cannot publish web.")
+		}
+		if ownsView {
+			opts.finishView(1)
+		}
+		return 1
 	}
 
 	rc := ProvisionShared(ctx, opts)

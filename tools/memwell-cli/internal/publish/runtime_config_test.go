@@ -83,6 +83,24 @@ func TestResolveWebRuntimeConfigUsesIdentityOutputsAsFallback(t *testing.T) {
 	}
 }
 
+func TestValidateWebRuntimeAuthUsesFallbackOutputsWithoutOrigins(t *testing.T) {
+	emptyLookup := func(string) string { return "" }
+	data := &config.Outputs{
+		Identity: map[string]any{
+			"issuer":      "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+			"apiClientId": "api-from-outputs",
+			"spaClientId": "spa-from-outputs",
+		},
+	}
+	if err := ValidateWebRuntimeAuth(emptyLookup, data); err != nil {
+		t.Fatalf("ValidateWebRuntimeAuth: %v", err)
+	}
+	if err := ValidateWebRuntimeAuth(emptyLookup, &config.Outputs{}); err == nil ||
+		!strings.Contains(err.Error(), "ENTRA_EXTERNAL_ID_ISSUER is required") {
+		t.Fatalf("missing identity err = %v", err)
+	}
+}
+
 func TestResolveWebRuntimeConfigRejectsUnsafeOrMissingValues(t *testing.T) {
 	base := func(t *testing.T) Options {
 		t.Helper()
@@ -251,9 +269,9 @@ func TestRuntimeConfigValidationEdgeCases(t *testing.T) {
 		t.Fatalf("issuer wildcard err = %v", err)
 	}
 
-	opts, _ := newPublishOptions(t, nil)
+	newPublishOptions(t, nil)
 	t.Setenv("MEMORYWELL_API_BASE_URL", "")
-	base, err := resolveAPIBaseURL(opts, &config.Outputs{
+	base, err := resolveAPIBaseURL(os.Getenv, &config.Outputs{
 		BFF: map[string]any{"functionAppName": "bff-mw-staging"},
 	})
 	if err != nil || base != "https://bff-mw-staging.azurewebsites.net" {
@@ -261,12 +279,12 @@ func TestRuntimeConfigValidationEdgeCases(t *testing.T) {
 	}
 
 	t.Setenv("MEMORYWELL_OIDC_SCOPES", " , ")
-	if _, _, err := resolveOIDCScopes(opts, "api://client"); err == nil ||
+	if _, _, err := resolveOIDCScopes(os.Getenv, "api://client"); err == nil ||
 		!strings.Contains(err.Error(), "at least one scope") {
 		t.Fatalf("empty scopes err = %v", err)
 	}
 	t.Setenv("MEMORYWELL_OIDC_SCOPES", "openid, custom/read")
-	scopes, resource, err := resolveOIDCScopes(opts, "api-client/")
+	scopes, resource, err := resolveOIDCScopes(os.Getenv, "api-client/")
 	if err != nil || resource != "api://api-client" || len(scopes) != 2 || scopes[1] != "custom/read" {
 		t.Fatalf("custom scopes = %v resource=%q err=%v", scopes, resource, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/ids"
 )
@@ -99,6 +100,14 @@ type requiredResourceAccess struct {
 	ResourceAccess []resourceAccess `json:"resourceAccess"`
 }
 
+type keyCredential struct {
+	DisplayName         string `json:"displayName,omitempty"`
+	Type                string `json:"type"`
+	Usage               string `json:"usage"`
+	Key                 string `json:"key"`
+	CustomKeyIdentifier string `json:"customKeyIdentifier,omitempty"`
+}
+
 type application struct {
 	ID                     string                   `json:"id"`
 	AppID                  string                   `json:"appId"`
@@ -110,6 +119,7 @@ type application struct {
 	SPA                    *spaApplication          `json:"spa"`
 	Web                    *webApplication          `json:"web"`
 	RequiredResourceAccess []requiredResourceAccess `json:"requiredResourceAccess"`
+	KeyCredentials         []keyCredential          `json:"keyCredentials,omitempty"`
 }
 
 type apiRegistration struct {
@@ -141,7 +151,7 @@ func userFlowDisplayName(cfg Options) string {
 }
 
 func applicationSelect() string {
-	return "$select=id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess"
+	return "$select=id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess,keyCredentials"
 }
 
 func getApplicationByAppID(ctx context.Context, graph *graphClient, appID string) (*application, error) {
@@ -159,7 +169,7 @@ func getApplicationByAppID(ctx context.Context, graph *graphClient, appID string
 func findApplicationsByDisplayName(ctx context.Context, graph *graphClient, name string) ([]application, error) {
 	query := url.Values{}
 	query.Set(queryFilterKey, "displayName eq '"+escapeOData(name)+"'")
-	query.Set(querySelectKey, "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess")
+	query.Set(querySelectKey, "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess,keyCredentials")
 	var apps []application
 	if _, err := graph.list(ctx, "/applications?"+query.Encode(), &apps, "application"); err != nil {
 		return nil, err
@@ -257,7 +267,7 @@ func preflightGraphReads(ctx context.Context, graph *graphClient) error {
 		"/applications?$top=1&$select=id",
 		"/servicePrincipals?$top=1&$select=id",
 		"/oauth2PermissionGrants?$top=1&$select=id",
-		"/identity/authenticationEventsFlows?$top=1&$select=id",
+		"/identity/authenticationEventsFlows",
 	}
 	for _, path := range paths {
 		if err := graph.request(ctx, http.MethodGet, path, nil, nil); err != nil {
@@ -388,17 +398,44 @@ func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Option
 		opts.Log.Info("Dry-run: would create service principal for " + label + " (" + appID + ").")
 		return dryRunPlaceholderID, nil
 	}
-	var created struct {
-		ID string `json:"id"`
-	}
-	if err := graph.post(ctx, "/servicePrincipals", map[string]any{"appId": appID}, &created); err != nil {
-		return "", graphActionError("create service principal for "+label, err)
-	}
-	if created.ID == "" {
-		return "", fmt.Errorf("Microsoft Graph created a service principal for %s without an id", label)
+	servicePrincipalID, err := createServicePrincipalWithRetry(ctx, graph, opts, appID, label)
+	if err != nil {
+		return "", err
 	}
 	opts.Log.Success("Created service principal for " + label)
-	return created.ID, nil
+	return servicePrincipalID, nil
+}
+
+func createServicePrincipalWithRetry(ctx context.Context, graph *graphClient, opts Options, appID, label string) (string, error) {
+	const maxAttempts = 6
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var created struct {
+			ID string `json:"id"`
+		}
+		err := graph.post(ctx, "/servicePrincipals", map[string]any{"appId": appID}, &created)
+		if err == nil {
+			if created.ID == "" {
+				return "", fmt.Errorf("Microsoft Graph created a service principal for %s without an id", label)
+			}
+			return created.ID, nil
+		}
+		if !isServicePrincipalAppPropagationError(err) || attempt == maxAttempts {
+			return "", graphActionError("create service principal for "+label, err)
+		}
+		opts.Log.Warn("Application " + appID + " is not visible in Microsoft Entra yet; retrying service principal creation...")
+		opts.Sleep(3 * time.Second)
+	}
+	return "", fmt.Errorf("create service principal for %s did not complete", label)
+}
+
+func isServicePrincipalAppPropagationError(err error) bool {
+	var graphErr *graphError
+	if !asGraphError(err, &graphErr) || graphErr.Status != http.StatusBadRequest {
+		return false
+	}
+	message := strings.ToLower(graphErr.Message)
+	return strings.Contains(message, "does not reference a valid application object") ||
+		strings.Contains(message, "queried reference-property objects are not present")
 }
 
 func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, apiReg *apiRegistration) (*spaRegistration, error) {
@@ -728,7 +765,7 @@ func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, s
 		opts.Log.Info("Dry-run: would ensure administrator consent grant (AllPrincipals) for browser scope " + browserScopeValue + ".")
 		return nil
 	}
-	grants, err := listPermissionGrants(ctx, graph, spaSPID)
+	grants, err := listPermissionGrants(ctx, graph, opts, spaSPID)
 	if err != nil {
 		return err
 	}
@@ -759,15 +796,36 @@ func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, s
 	return nil
 }
 
-func listPermissionGrants(ctx context.Context, graph *graphClient, spaSPID string) ([]permissionGrant, error) {
+func listPermissionGrants(ctx context.Context, graph *graphClient, opts Options, spaSPID string) ([]permissionGrant, error) {
 	query := url.Values{}
 	query.Set(queryFilterKey, "clientId eq '"+escapeOData(spaSPID)+"'")
 	query.Set(querySelectKey, "id,clientId,consentType,principalId,resourceId,scope")
-	var grants []permissionGrant
-	if _, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant"); err != nil {
-		return nil, graphActionError("read delegated permission grants", err)
+	const maxAttempts = 6
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var grants []permissionGrant
+		_, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant")
+		if err == nil {
+			return grants, nil
+		}
+		lastErr = err
+		if !isGrantLookupPropagationError(err) || attempt == maxAttempts {
+			break
+		}
+		opts.Log.Warn("Service principal " + spaSPID + " is not visible in permission grants yet; retrying...")
+		opts.Sleep(3 * time.Second)
 	}
-	return grants, nil
+	return nil, graphActionError("read delegated permission grants", lastErr)
+}
+
+func isGrantLookupPropagationError(err error) bool {
+	var graphErr *graphError
+	if !asGraphError(err, &graphErr) || graphErr.Status != http.StatusNotFound {
+		return false
+	}
+	message := strings.ToLower(graphErr.Message)
+	return strings.Contains(message, "does not exist") ||
+		strings.Contains(message, "reference-property objects are not present")
 }
 
 func matchingAdminGrants(grants []permissionGrant, apiSPID string) (permissionGrant, int) {

@@ -67,14 +67,17 @@ func normalizeHTTPSURL(raw, label string) (string, error) {
 	return strings.TrimRight(trimmed, "/"), nil
 }
 
-func requiredEnvValue(_ Options, key string) string {
-	return strings.TrimSpace(os.Getenv(key))
+func requiredEnvValue(lookup func(string) string, key string) string {
+	if lookup == nil {
+		return ""
+	}
+	return strings.TrimSpace(lookup(key))
 }
 
 // identityConfigValue prefers an explicit environment value and falls back to
 // non-secret identity metadata written automatically by `memwell identity`.
-func identityConfigValue(key string, data *config.Outputs) string {
-	if configured := requiredEnvValue(Options{}, key); configured != "" {
+func identityConfigValue(lookup func(string) string, key string, data *config.Outputs) string {
+	if configured := requiredEnvValue(lookup, key); configured != "" {
 		return configured
 	}
 	if data == nil {
@@ -92,8 +95,8 @@ func identityConfigValue(key string, data *config.Outputs) string {
 	}
 }
 
-func resolveAPIBaseURL(opts Options, data *config.Outputs) (string, error) {
-	if configured := requiredEnvValue(opts, "MEMORYWELL_API_BASE_URL"); configured != "" {
+func resolveAPIBaseURL(lookup func(string) string, data *config.Outputs) (string, error) {
+	if configured := requiredEnvValue(lookup, "MEMORYWELL_API_BASE_URL"); configured != "" {
 		return normalizeHTTPSOrigin(configured, "MEMORYWELL_API_BASE_URL")
 	}
 	if fqdn := strings.TrimSpace(data.GetString("bff.functionAppFqdn")); fqdn != "" {
@@ -105,8 +108,8 @@ func resolveAPIBaseURL(opts Options, data *config.Outputs) (string, error) {
 	return "", fmt.Errorf("BFF API base URL is required; provision outputs or MEMORYWELL_API_BASE_URL must identify the Functions host")
 }
 
-func resolveWebOrigin(opts Options, data *config.Outputs) (string, error) {
-	if configured := requiredEnvValue(opts, "MEMORYWELL_WEB_ORIGIN"); configured != "" {
+func resolveWebOrigin(lookup func(string) string, data *config.Outputs) (string, error) {
+	if configured := requiredEnvValue(lookup, "MEMORYWELL_WEB_ORIGIN"); configured != "" {
 		return normalizeHTTPSOrigin(configured, "MEMORYWELL_WEB_ORIGIN")
 	}
 	if configured := strings.TrimSpace(data.GetString("functions.webAppUrl")); configured != "" {
@@ -115,13 +118,13 @@ func resolveWebOrigin(opts Options, data *config.Outputs) (string, error) {
 	return "", fmt.Errorf("web origin is required; provision outputs or MEMORYWELL_WEB_ORIGIN must identify the Static Web App host")
 }
 
-func resolveOIDCScopes(opts Options, apiClientID string) ([]string, string, error) {
+func resolveOIDCScopes(lookup func(string) string, apiClientID string) ([]string, string, error) {
 	resource := apiClientID
 	if !strings.Contains(resource, "://") {
 		resource = "api://" + resource
 	}
 	resource = strings.TrimRight(resource, "/")
-	if raw := requiredEnvValue(opts, "MEMORYWELL_OIDC_SCOPES"); raw != "" {
+	if raw := requiredEnvValue(lookup, "MEMORYWELL_OIDC_SCOPES"); raw != "" {
 		parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' })
 		scopes := make([]string, 0, len(parts))
 		for _, part := range parts {
@@ -142,41 +145,58 @@ func resolveOIDCScopes(opts Options, apiClientID string) ([]string, string, erro
 	return []string{"openid", "profile", "offline_access", resource + "/access_as_user"}, resource, nil
 }
 
-func resolveWebRuntimeConfig(opts Options, data *config.Outputs) (*webRuntimeConfig, error) {
-	apiBaseURL, err := resolveAPIBaseURL(opts, data)
+func resolveWebRuntimeAuth(lookup func(string) string, data *config.Outputs) (*webRuntimeAuthConfig, error) {
+	authority, err := normalizeHTTPSURL(identityConfigValue(lookup, "ENTRA_EXTERNAL_ID_ISSUER", data), "ENTRA_EXTERNAL_ID_ISSUER")
 	if err != nil {
 		return nil, err
 	}
-	webOrigin, err := resolveWebOrigin(opts, data)
-	if err != nil {
-		return nil, err
-	}
-	authority, err := normalizeHTTPSURL(identityConfigValue("ENTRA_EXTERNAL_ID_ISSUER", data), "ENTRA_EXTERNAL_ID_ISSUER")
-	if err != nil {
-		return nil, err
-	}
-	clientID := identityConfigValue("ENTRA_SPA_CLIENT_ID", data)
+	clientID := identityConfigValue(lookup, "ENTRA_SPA_CLIENT_ID", data)
 	if clientID == "" || strings.ContainsAny(clientID, " \t\r\n*/") {
 		return nil, fmt.Errorf("ENTRA_SPA_CLIENT_ID must be an explicit public SPA client identifier")
 	}
-	apiClientID := identityConfigValue("ENTRA_API_CLIENT_ID", data)
+	apiClientID := identityConfigValue(lookup, "ENTRA_API_CLIENT_ID", data)
 	if apiClientID == "" || strings.ContainsAny(apiClientID, " \t\r\n*") {
 		return nil, fmt.Errorf("ENTRA_API_CLIENT_ID must be an explicit API audience client identifier")
 	}
-	scopes, resource, err := resolveOIDCScopes(opts, apiClientID)
+	scopes, resource, err := resolveOIDCScopes(lookup, apiClientID)
 	if err != nil {
 		return nil, err
 	}
+	return &webRuntimeAuthConfig{
+		Authority: authority,
+		ClientID:  clientID,
+		Scopes:    scopes,
+		Resource:  resource,
+	}, nil
+}
+
+// ValidateWebRuntimeAuth verifies the non-secret Entra values required by the
+// generated browser runtime config, without requiring deployed origins. It
+// lets provisioning fail before Azure mutations when web publishing would
+// otherwise fail closed after deployment.
+func ValidateWebRuntimeAuth(lookup func(string) string, data *config.Outputs) error {
+	_, err := resolveWebRuntimeAuth(lookup, data)
+	return err
+}
+
+func resolveWebRuntimeConfig(opts Options, data *config.Outputs) (*webRuntimeConfig, error) {
+	apiBaseURL, err := resolveAPIBaseURL(os.Getenv, data)
+	if err != nil {
+		return nil, err
+	}
+	webOrigin, err := resolveWebOrigin(os.Getenv, data)
+	if err != nil {
+		return nil, err
+	}
+	auth, err := resolveWebRuntimeAuth(os.Getenv, data)
+	if err != nil {
+		return nil, err
+	}
+	auth.RedirectURI = webOrigin + "/"
+	auth.PostLogoutRedirectURI = webOrigin + "/"
 	return &webRuntimeConfig{
 		APIBaseURL: apiBaseURL,
-		Auth: &webRuntimeAuthConfig{
-			Authority:             authority,
-			ClientID:              clientID,
-			RedirectURI:           webOrigin + "/",
-			PostLogoutRedirectURI: webOrigin + "/",
-			Scopes:                scopes,
-			Resource:              resource,
-		},
+		Auth:       auth,
 	}, nil
 }
 

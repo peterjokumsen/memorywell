@@ -106,6 +106,10 @@ func queryOutputNames(query string) []string {
 
 func newProvisionOptions(t *testing.T) (Options, *bytes.Buffer, *recorder) {
 	t.Helper()
+	t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "https://tenant.ciamlogin.com/tenant/v2.0")
+	t.Setenv("ENTRA_API_CLIENT_ID", "api-client")
+	t.Setenv("ENTRA_SPA_CLIENT_ID", "spa-client")
+	t.Setenv("MEMORYWELL_OIDC_SCOPES", "")
 	buf := &bytes.Buffer{}
 	logger := log.New(log.Options{Out: buf, Format: log.FormatLocal})
 	cfg := config.FromEnv(t.TempDir(), map[string]string{
@@ -419,6 +423,104 @@ func TestValidateEnvArgsRejectsRetiredPhases(t *testing.T) {
 		if code := validateEnvArgs(opts); code != 1 {
 			t.Fatalf("--only %s code = %d, want 1", only, code)
 		}
+	}
+}
+
+func TestProvisionEnvFailsBeforeAzureMutationWhenWebIdentityConfigMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(Options) int
+	}{
+		{name: "env", run: func(opts Options) int { return ProvisionEnv(context.Background(), opts) }},
+		{name: "all", run: func(opts Options) int { return ProvisionAll(context.Background(), opts) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, buf, rec := newProvisionOptions(t)
+			t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "")
+			t.Setenv("ENTRA_API_CLIENT_ID", "")
+			t.Setenv("ENTRA_SPA_CLIENT_ID", "")
+			publisher := &stubPublisher{}
+			validator := &stubValidator{}
+			opts.Publisher = publisher
+			opts.Validator = validator
+			if code := tc.run(opts); code != 1 {
+				t.Fatalf("code = %d, want 1\n%s", code, buf.String())
+			}
+			if len(rec.deployments) != 0 {
+				t.Fatalf("deployments = %d, want none before identity preflight failure", len(rec.deployments))
+			}
+			if len(publisher.calls) != 0 || validator.calls != 0 {
+				t.Fatalf("publisher=%v validator=%d, want no publish/validate", publisher.calls, validator.calls)
+			}
+			out := buf.String()
+			for _, want := range []string{
+				"ENTRA_EXTERNAL_ID_ISSUER is required",
+				"identity bootstrap --authorize --admin-consent",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output missing %q:\n%s", want, out)
+				}
+			}
+			if tc.name == "all" && !strings.Contains(out, "[not-run] Provision shared infrastructure") {
+				t.Errorf("all run did not mark shared provisioning not-run:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestProvisionEnvAcceptsIdentityOutputsForWebPrerequisite(t *testing.T) {
+	opts, buf, _ := newProvisionOptions(t)
+	t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "")
+	t.Setenv("ENTRA_API_CLIENT_ID", "")
+	t.Setenv("ENTRA_SPA_CLIENT_ID", "")
+	outputs := &config.Outputs{Identity: map[string]any{
+		"issuer":      "https://tenant-id.ciamlogin.com/tenant-id/v2.0",
+		"apiClientId": "api-from-outputs",
+		"spaClientId": "spa-from-outputs",
+	}}
+	if err := outputs.Save(opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	publisher := &stubPublisher{}
+	validator := &stubValidator{}
+	opts.Publisher = publisher
+	opts.Validator = validator
+	if code := ProvisionEnv(context.Background(), opts); code != 0 {
+		t.Fatalf("code = %d\n%s", code, buf.String())
+	}
+	if strings.Join(publisher.calls, ",") != "bff:false,web" {
+		t.Fatalf("publisher calls = %v", publisher.calls)
+	}
+	saved, err := config.LoadOutputs(opts.Config.OutputsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.GetString("identity.issuer") != "https://tenant-id.ciamlogin.com/tenant-id/v2.0" {
+		t.Fatalf("identity outputs were not preserved: %+v", saved.Identity)
+	}
+}
+
+func TestProvisionEnvSkipsWebIdentityValidationWhenNotPublishingWeb(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Options)
+	}{
+		{name: "databases only", mutate: func(o *Options) { o.DeploymentMode = "databases"; o.Only = "databases"; o.SkipVerify = true }},
+		{name: "bicep only", mutate: func(o *Options) { o.BicepOnly = true }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, buf, _ := newProvisionOptions(t)
+			t.Setenv("ENTRA_EXTERNAL_ID_ISSUER", "")
+			t.Setenv("ENTRA_API_CLIENT_ID", "")
+			t.Setenv("ENTRA_SPA_CLIENT_ID", "")
+			tt.mutate(&opts)
+			opts.Publisher = &stubPublisher{}
+			opts.Validator = &stubValidator{}
+			if code := ProvisionEnv(context.Background(), opts); code != 0 {
+				t.Fatalf("code = %d\n%s", code, buf.String())
+			}
+		})
 	}
 }
 

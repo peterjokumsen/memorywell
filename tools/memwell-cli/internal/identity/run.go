@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 )
 
 // Run dispatches an identity subcommand and returns the process exit code.
@@ -56,7 +58,8 @@ func runBootstrap(ctx context.Context, opts Options) int {
 		opts.Log.Error(err.Error())
 		return 1
 	}
-	token, err := acquireGraphToken(ctx, opts.Az, state.tenantID)
+	setActiveSubscription(ctx, opts)
+	token, operatorUpdates, err := acquireBootstrapToken(ctx, opts, state)
 	if err != nil {
 		opts.Log.Error(err.Error())
 		return 1
@@ -121,6 +124,9 @@ func runBootstrap(ctx context.Context, opts Options) int {
 		api: apiReg, spa: spaReg, apiSPID: apiSPID, spaSPID: spaSPID, userFlowID: userFlowID,
 	}
 	updates := bootstrapIdentityUpdates(opts, state, resources)
+	for key, value := range operatorUpdates {
+		updates[key] = value
+	}
 	if !opts.DryRun {
 		state.updateIdentity(updates)
 		if err := state.saveOutputs(opts.Config); err != nil {
@@ -212,7 +218,8 @@ func runReconcile(ctx context.Context, opts Options) int {
 		opts.Log.Error("web origin is required for reconciliation; provision the Static Web App or set MEMORYWELL_WEB_ORIGIN/--web-origin")
 		return 1
 	}
-	token, err := acquireGraphToken(ctx, opts.Az, state.tenantID)
+	setActiveSubscription(ctx, opts)
+	token, _, err := acquireIdentityGraphToken(ctx, opts, state, false)
 	if err != nil {
 		opts.Log.Error(err.Error())
 		return 1
@@ -312,6 +319,23 @@ func reconcileSPAURLs(ctx context.Context, graph *graphClient, opts Options, sta
 	}, nil
 }
 
+// setActiveSubscription applies SUBSCRIPTION_ID from .env to the Azure CLI
+// context before Graph-backed operations. Dry-runs stay read-only and status
+// performs no Azure calls.
+func setActiveSubscription(ctx context.Context, opts Options) {
+	if opts.DryRun || opts.Az == nil {
+		return
+	}
+	subscription := strings.TrimSpace(opts.Config.SubscriptionID)
+	if subscription == "" {
+		return
+	}
+	result := opts.Az.Capture(ctx, az.AZ("account", "set", "--subscription", subscription), false)
+	if result.ExitCode != 0 {
+		opts.Log.Warn("Could not set active Azure subscription " + subscription + "; continuing with tenant-scoped Microsoft Graph authentication.")
+	}
+}
+
 func runStatus(_ context.Context, opts Options) int {
 	state, err := loadIdentityState(opts)
 	if err != nil {
@@ -328,7 +352,7 @@ func runStatus(_ context.Context, opts Options) int {
 		"configured":  state.tenantID != "" && state.spaClientID != "",
 		"outputsPath": state.outputsPath,
 	}
-	for _, key := range []string{"issuer", "discoveryUrl", "jwksUri", "userFlowId", "emailOtpProviderId", "managedRedirectUris", "managedLogoutUrl"} {
+	for _, key := range []string{"issuer", "discoveryUrl", "jwksUri", "userFlowId", "emailOtpProviderId", "managedRedirectUris", "managedLogoutUrl", "operatorClientId"} {
 		if value, ok := state.previousState[key]; ok {
 			report[key] = value
 		}

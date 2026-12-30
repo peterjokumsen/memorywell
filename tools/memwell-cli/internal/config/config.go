@@ -51,22 +51,35 @@ type Config struct {
 
 // Load resolves the repository root, reads .env and merges the process
 // environment over it (process values win, mirroring python-dotenv's
-// override=False).
+// override=False). Non-Config values such as ENTRA_* are exported so commands
+// that resolve runtime settings through the environment see .env entries too.
 func Load() (Config, error) {
 	root := ResolveRoot()
-	env := map[string]string{}
 	dotEnv, err := ReadDotEnv(filepath.Join(root, ".env"))
 	if err != nil {
 		return Config{}, err
 	}
-	for key, value := range dotEnv {
-		env[key] = value
+	if err := exportMissingEnv(dotEnv); err != nil {
+		return Config{}, err
 	}
+	env := map[string]string{}
 	for _, entry := range os.Environ() {
 		key, value, _ := strings.Cut(entry, "=")
 		env[key] = value
 	}
 	return FromEnv(root, env), nil
+}
+
+func exportMissingEnv(values map[string]string) error {
+	for key, value := range values {
+		if _, exists := os.LookupEnv(key); exists {
+			continue
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return fmt.Errorf("export %s from .env: %w", key, err)
+		}
+	}
+	return nil
 }
 
 // FromEnv builds a Config from an environment mapping. Missing values become

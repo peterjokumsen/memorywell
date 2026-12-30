@@ -60,12 +60,12 @@ func TestRunUnknownCommand(t *testing.T) {
 
 func TestRunExportsDerivedEnv(t *testing.T) {
 	root := t.TempDir()
-	dotEnv := "BASE_NAME=mw\nENVIRONMENT=dev\nLOCATION=westeurope\nSUBSCRIPTION_ID=sub\n"
+	dotEnv := "BASE_NAME=mw\nENVIRONMENT=dev\nLOCATION=westeurope\nSUBSCRIPTION_ID=sub\nENTRA_TENANT_ID=11111111-1111-1111-1111-111111111111\n"
 	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(dotEnv), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	keys := []string{
-		"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID", "RG_NAME",
+		"BASE_NAME", "ENVIRONMENT", "LOCATION", "SUBSCRIPTION_ID", "ENTRA_TENANT_ID", "RG_NAME",
 		"SHARED_RG_NAME", "VAULT_NAME", "COSMOS_ACCOUNT_NAME",
 		"COSMOS_DATABASE", "COSMOS_ENDPOINT", "COSMOS_MODE",
 	}
@@ -95,5 +95,8 @@ func TestRunExportsDerivedEnv(t *testing.T) {
 	}
 	if got := os.Getenv("LOCATION"); got != "westeurope" {
 		t.Fatalf("LOCATION = %q, want westeurope", got)
+	}
+	if got := os.Getenv("ENTRA_TENANT_ID"); got != "11111111-1111-1111-1111-111111111111" {
+		t.Fatalf("ENTRA_TENANT_ID = %q, want .env value", got)
 	}
 }
