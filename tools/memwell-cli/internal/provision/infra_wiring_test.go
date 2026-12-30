@@ -61,8 +61,19 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 	if strings.Contains(swa, "staticSites/config") || strings.Contains(swa, "backends") {
 		t.Errorf("swa.bicep should not configure linked backend/app settings")
 	}
-	if !strings.Contains(swa, "type: sku == 'Free' ? 'None' : 'SystemAssigned'") {
-		t.Errorf("swa.bicep must avoid managed identities on SWA Free while preserving Standard behavior")
+	if strings.Contains(swa, "'None'") {
+		t.Errorf("swa.bicep must not set identity type None on SWA Free; Azure rejects the identity block even when type is None")
+	}
+	freeStart := strings.Index(swa, "resource swaFree 'Microsoft.Web/staticSites")
+	standardStart := strings.Index(swa, "resource swaStandard 'Microsoft.Web/staticSites")
+	if freeStart < 0 || standardStart <= freeStart {
+		t.Fatalf("swa.bicep must declare separate Free and Standard SWA resources")
+	}
+	if strings.Contains(swa[freeStart:standardStart], "identity") {
+		t.Errorf("SWA Free resource must omit the identity block entirely")
+	}
+	if !strings.Contains(swa[standardStart:], "type: 'SystemAssigned'") {
+		t.Errorf("Standard SWA resource must preserve SystemAssigned identity")
 	}
 	for _, expected := range []string{"param swaSku string = 'Free'", "sku: swaSku", "output webAppSku string = swa.outputs.sku"} {
 		if !strings.Contains(functions, expected) {
