@@ -124,7 +124,7 @@ CI tests.
   owner custom logout), non-dev environment separation, teardown refusal and
   automatic config fallbacks. CI requires no credentials or live Graph access.
 - Local validation (2026-12-30): `memwell-cli` lint/test/test:coverage/build
-  passed (identity package 81.9% statement coverage); existing
+  passed (identity package 85.2% statement coverage); existing
   `backends-core`, `backends-bff` and `web-lib-auth` suites passed (browser
   OIDC/PKCE, bearer API validation, grants/household isolation); infra
   build/lint/format-check passed; `pre-commit` on changed files,

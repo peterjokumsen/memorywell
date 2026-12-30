@@ -158,8 +158,8 @@ func getApplicationByAppID(ctx context.Context, graph *graphClient, appID string
 
 func findApplicationsByDisplayName(ctx context.Context, graph *graphClient, name string) ([]application, error) {
 	query := url.Values{}
-	query.Set("$filter", "displayName eq '"+escapeOData(name)+"'")
-	query.Set("$select", "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess")
+	query.Set(queryFilterKey, "displayName eq '"+escapeOData(name)+"'")
+	query.Set(querySelectKey, "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess")
 	var apps []application
 	if _, err := graph.list(ctx, "/applications?"+query.Encode(), &apps, "application"); err != nil {
 		return nil, err
@@ -181,52 +181,59 @@ func ensureAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 	if err != nil {
 		return nil, err
 	}
-	created := false
-	var app application
-	switch {
-	case existing != nil:
-		app = *existing
-	default:
-		created = true
-		app = application{
-			AppID:          dryRunPlaceholderID,
-			DisplayName:    apiDisplayName(opts),
-			SignInAudience: "AzureADMyOrg",
-		}
-	}
-	desiredScopes, scopeIDs, err := reconcileScopes(app.AppID, app.API, opts)
+	app, err := ensureAPIRegistrationExists(ctx, graph, opts, existing)
 	if err != nil {
 		return nil, err
 	}
-	if created && graph.DryRun {
-		opts.Log.Info("Dry-run: would create API application " + apiDisplayName(opts) + " (reusing configured API apps when present).")
-	} else if created {
-		createdApp, createErr := createApplication(ctx, graph, map[string]any{
-			"displayName":    apiDisplayName(opts),
-			"description":    "MemoryWell API (" + opts.Config.Environment + ")",
-			"signInAudience": "AzureADMyOrg",
-		})
-		if createErr != nil {
-			return nil, graphActionError("create API application", createErr)
-		}
-		app = *createdApp
-		desiredScopes, scopeIDs, err = reconcileScopes(app.AppID, nil, opts)
-		if err != nil {
+	desiredScopes, scopeIDs, err := reconcileScopes(app.AppID, app.API)
+	if err != nil {
+		return nil, err
+	}
+	if update := apiApplicationUpdate(app, desiredScopes); len(update) > 0 {
+		if err := updateApplication(ctx, graph, opts, app.ID, update, "API application "+apiDisplayName(opts)); err != nil {
 			return nil, err
 		}
 	}
-	identifierURI := "api://" + app.AppID
-	update := map[string]any{}
-	desiredIdentifiers := ensureStringMember(app.IdentifierURIs, identifierURI)
-	if created || !stringSlicesEqual(app.IdentifierURIs, desiredIdentifiers) {
-		if created {
-			update["identifierUris"] = desiredIdentifiers
-		} else if !containsString(app.IdentifierURIs, identifierURI) {
-			update["identifierUris"] = desiredIdentifiers
-		}
+	return &apiRegistration{
+		ObjectID: app.ID,
+		ClientID: app.AppID,
+		ScopeIDs: scopeIDs,
+		Scopes:   desiredScopes,
+	}, nil
+}
+
+func ensureAPIRegistrationExists(ctx context.Context, graph *graphClient, opts Options, existing *application) (application, error) {
+	if existing != nil {
+		return *existing, nil
 	}
-	if app.SignInAudience != "AzureADMyOrg" {
-		update["signInAudience"] = "AzureADMyOrg"
+	if graph.DryRun {
+		opts.Log.Info("Dry-run: would create API application " + apiDisplayName(opts) + " (reusing configured API apps when present).")
+		return application{
+			AppID:          dryRunPlaceholderID,
+			DisplayName:    apiDisplayName(opts),
+			SignInAudience: defaultAudience,
+		}, nil
+	}
+	created, err := createApplication(ctx, graph, map[string]any{
+		"displayName":    apiDisplayName(opts),
+		"description":    "MemoryWell API (" + opts.Config.Environment + ")",
+		"signInAudience": defaultAudience,
+	})
+	if err != nil {
+		return application{}, graphActionError("create API application", err)
+	}
+	opts.Log.Success("Created API application " + apiDisplayName(opts))
+	return *created, nil
+}
+
+func apiApplicationUpdate(app application, desiredScopes []permissionScope) map[string]any {
+	update := map[string]any{}
+	identifierURI := "api://" + app.AppID
+	if !containsString(app.IdentifierURIs, identifierURI) {
+		update["identifierUris"] = ensureStringMember(app.IdentifierURIs, identifierURI)
+	}
+	if app.SignInAudience != defaultAudience {
+		update["signInAudience"] = defaultAudience
 	}
 	currentVersion := 0
 	if app.API != nil && app.API.RequestedAccessTokenVersion != nil {
@@ -239,19 +246,7 @@ func ensureAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 			RequestedAccessTokenVersion: &version,
 		}
 	}
-	if len(update) > 0 {
-		if !created || len(update) > 0 {
-			if err := updateApplication(ctx, graph, opts, app.ID, update, "API application "+apiDisplayName(opts)); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return &apiRegistration{
-		ObjectID: app.ID,
-		ClientID: app.AppID,
-		ScopeIDs: scopeIDs,
-		Scopes:   desiredScopes,
-	}, nil
+	return update
 }
 
 // preflightGraphReads verifies the delegated read permissions required by the
@@ -306,64 +301,75 @@ func locateAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 	return nil, nil
 }
 
-func reconcileScopes(clientID string, existing *apiApplication, opts Options) ([]permissionScope, map[string]string, error) {
+func reconcileScopes(clientID string, existing *apiApplication) ([]permissionScope, map[string]string, error) {
 	var current []permissionScope
 	if existing != nil {
 		current = append(current, existing.OAuth2PermissionScopes...)
 	}
+	result := unmanagedScopes(current)
+	scopeIDs := map[string]string{}
+	for _, spec := range managedScopes {
+		desired := desiredScope(clientID, spec, current)
+		if scopeIDCollision(result, desired) {
+			return nil, nil, fmt.Errorf("scope id collision for %s while reconciling API application %s", spec.Value, clientID)
+		}
+		scopeIDs[spec.Value] = desired.ID
+		result = append(result, desired)
+	}
+	return result, scopeIDs, nil
+}
+
+func unmanagedScopes(current []permissionScope) []permissionScope {
 	managedValues := map[string]bool{}
 	for _, spec := range managedScopes {
 		managedValues[spec.Value] = true
 	}
 	result := make([]permissionScope, 0, len(current)+len(managedScopes))
-	// Preserve unrelated owner-defined scopes in their existing order.
 	for _, scope := range current {
 		if !managedValues[strings.TrimSpace(scope.Value)] {
 			result = append(result, scope)
 		}
 	}
-	scopeIDs := map[string]string{}
-	for _, spec := range managedScopes {
-		desired := permissionScope{
-			ID:                      ids.UUID5(ids.NamespaceURL, "memorywell-scope:"+strings.ToLower(clientID)+":"+spec.Value),
-			Value:                   spec.Value,
-			Type:                    apiScopeType,
-			IsEnabled:               true,
-			AdminConsentDescription: spec.Description,
-			AdminConsentDisplayName: spec.DisplayName,
-			UserConsentDescription:  spec.Description,
-			UserConsentDisplayName:  spec.DisplayName,
-		}
-		for _, candidate := range current {
-			if strings.TrimSpace(candidate.Value) == spec.Value {
-				if candidate.ID != "" {
-					desired.ID = candidate.ID
-				}
-				break
-			}
-		}
-		for _, other := range result {
-			if other.ID == desired.ID && other.Value != desired.Value {
-				return nil, nil, fmt.Errorf("scope id collision for %s while reconciling API application %s", spec.Value, clientID)
-			}
-		}
-		scopeIDs[spec.Value] = desired.ID
-		result = append(result, desired)
-	}
-	if opts.DryRun {
-		// no side effects; caller compares and logs the planned update
-	}
-	return result, scopeIDs, nil
+	return result
 }
 
-func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Options, appID string, label string) (string, error) {
+func desiredScope(clientID string, spec scopeSpec, current []permissionScope) permissionScope {
+	desired := permissionScope{
+		ID:                      ids.UUID5(ids.NamespaceURL, "memorywell-scope:"+strings.ToLower(clientID)+":"+spec.Value),
+		Value:                   spec.Value,
+		Type:                    apiScopeType,
+		IsEnabled:               true,
+		AdminConsentDescription: spec.Description,
+		AdminConsentDisplayName: spec.DisplayName,
+		UserConsentDescription:  spec.Description,
+		UserConsentDisplayName:  spec.DisplayName,
+	}
+	for _, candidate := range current {
+		if strings.TrimSpace(candidate.Value) == spec.Value && candidate.ID != "" {
+			desired.ID = candidate.ID
+			break
+		}
+	}
+	return desired
+}
+
+func scopeIDCollision(existing []permissionScope, desired permissionScope) bool {
+	for _, other := range existing {
+		if other.ID == desired.ID && other.Value != desired.Value {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Options, appID, label string) (string, error) {
 	if strings.HasPrefix(appID, dryRunPlaceholderID) {
 		opts.Log.Info("Dry-run: would ensure service principal for " + label + " (" + appID + ").")
 		return dryRunPlaceholderID, nil
 	}
 	query := url.Values{}
-	query.Set("$filter", "appId eq '"+escapeOData(appID)+"'")
-	query.Set("$select", "id,appId,displayName,servicePrincipalType")
+	query.Set(queryFilterKey, "appId eq '"+escapeOData(appID)+"'")
+	query.Set(querySelectKey, "id,appId,displayName,servicePrincipalType")
 	var principals []struct {
 		ID          string `json:"id"`
 		AppID       string `json:"appId"`
@@ -416,7 +422,7 @@ func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		body := map[string]any{
 			"displayName":            spaDisplayName(opts),
 			"description":            "MemoryWell browser SPA (" + opts.Config.Environment + ")",
-			"signInAudience":         "AzureADMyOrg",
+			"signInAudience":         defaultAudience,
 			"requiredResourceAccess": apiAccess,
 			"spa":                    spaApplication{RedirectURIs: desiredRedirects},
 			"web": webApplication{
@@ -484,75 +490,16 @@ func reconcileSPAApplication(
 	graph *graphClient,
 	opts Options,
 	state *identityState,
-	apiReg *apiRegistration,
+	_ *apiRegistration,
 	existing *application,
 	apiAccess []requiredResourceAccess,
 ) (*spaRegistration, error) {
-	existingRedirects := []string{}
-	if existing.SPA != nil {
-		existingRedirects = append(existingRedirects, existing.SPA.RedirectURIs...)
-	}
-	previousManaged := state.lookupStringSlice("managedRedirectUris")
-	desiredRedirect := ""
-	if state.webOrigin != "" {
-		desiredRedirect = state.webOrigin + "/"
-	}
-	redirects := existingRedirects
-	managedRedirects := previousManaged
-	if desiredRedirect != "" {
-		removed, added := []string{}, []string{}
-		redirects = reconcileRedirectURIs(existingRedirects, previousManaged, desiredRedirect, &removed, &added)
-		managedRedirects = []string{desiredRedirect}
-		for _, uri := range removed {
-			opts.Log.Info("Removing obsolete MemoryWell-managed SPA redirect URI: " + uri)
-		}
-		for _, uri := range added {
-			opts.Log.Info("Adding SPA redirect URI: " + uri)
-		}
-	}
-	existingLogout := ""
-	if existing.Web != nil {
-		existingLogout = strings.TrimSpace(existing.Web.LogoutURL)
-	}
+	existingRedirects := existingSPARedirects(existing)
+	redirects, managedRedirects := reconcileSPARedirectURIs(existingRedirects, state, opts)
+	existingLogout := existingSPALogout(existing)
 	desiredLogout := logoutTarget(state.webOrigin)
-	logout := existingLogout
-	managedLogout := strings.TrimSpace(state.lookupString("managedLogoutUrl"))
-	if desiredLogout != "" {
-		previousLogout := strings.TrimSpace(state.lookupString("managedLogoutUrl"))
-		switch {
-		case existingLogout == desiredLogout:
-			logout, managedLogout = desiredLogout, desiredLogout
-		case existingLogout == "" || isSWAManagedURI(existingLogout) || (previousLogout != "" && existingLogout == previousLogout):
-			logout, managedLogout = desiredLogout, desiredLogout
-			opts.Log.Info("Reconciling SPA logout URL to " + desiredLogout)
-		default:
-			opts.Log.Warn("Preserving owner-managed SPA logout URL " + existingLogout + " (expected deployment URL is " + desiredLogout + ").")
-		}
-	}
-	update := map[string]any{}
-	if desiredRedirect != "" && !stringSlicesEqual(existingRedirects, redirects) {
-		update["spa"] = spaApplication{RedirectURIs: redirects}
-	}
-	webUpdate := webApplication{}
-	webChanged := false
-	implicitOK := existing.Web != nil && existing.Web.ImplicitGrantSettings != nil &&
-		!existing.Web.ImplicitGrantSettings.EnableAccessTokenIssuance &&
-		!existing.Web.ImplicitGrantSettings.EnableIDTokenIssuance
-	if !implicitOK {
-		webUpdate.ImplicitGrantSettings = &implicitGrantSettings{}
-		webChanged = true
-	}
-	if desiredLogout != "" && existingLogout != logout {
-		webUpdate.LogoutURL = logout
-		webChanged = true
-	}
-	if webChanged {
-		update["web"] = webUpdate
-	}
-	desiredAccess := mergeRequiredResourceAccess(existing.RequiredResourceAccess, apiAccess)
-	if !requiredResourceAccessEqual(existing.RequiredResourceAccess, desiredAccess) {
-		update["requiredResourceAccess"] = desiredAccess
-	}
+	logout, managedLogout := reconcileSPALogout(existingLogout, state, desiredLogout, opts)
+	update := spaApplicationUpdate(existing, existingRedirects, redirects, state.webOrigin, existingLogout, logout, apiAccess)
 	if len(update) > 0 && graph.DryRun {
 		opts.Log.Info("Dry-run: would update SPA application " + spaDisplayName(opts) + " configuration (redirects/logout/PKCE/permissions).")
 	} else if len(update) > 0 {
@@ -570,6 +517,89 @@ func reconcileSPAApplication(
 	}, nil
 }
 
+func existingSPARedirects(app *application) []string {
+	if app.SPA == nil {
+		return nil
+	}
+	return append([]string{}, app.SPA.RedirectURIs...)
+}
+
+func existingSPALogout(app *application) string {
+	if app.Web == nil {
+		return ""
+	}
+	return strings.TrimSpace(app.Web.LogoutURL)
+}
+
+func reconcileSPARedirectURIs(existing []string, state *identityState, opts Options) ([]string, []string) {
+	previous := state.lookupStringSlice("managedRedirectUris")
+	desired := logoutTarget(state.webOrigin)
+	if desired == "" {
+		return append([]string{}, existing...), previous
+	}
+	removed, added := []string{}, []string{}
+	redirects := reconcileRedirectURIs(existing, previous, desired, &removed, &added)
+	for _, uri := range removed {
+		opts.Log.Info("Removing obsolete MemoryWell-managed SPA redirect URI: " + uri)
+	}
+	for _, uri := range added {
+		opts.Log.Info("Adding SPA redirect URI: " + uri)
+	}
+	return redirects, []string{desired}
+}
+
+func reconcileSPALogout(existingLogout string, state *identityState, desiredLogout string, opts Options) (string, string) {
+	previous := strings.TrimSpace(state.lookupString("managedLogoutUrl"))
+	if desiredLogout == "" {
+		return existingLogout, previous
+	}
+	if existingLogout == desiredLogout {
+		return desiredLogout, desiredLogout
+	}
+	if existingLogout == "" || isSWAManagedURI(existingLogout) || (previous != "" && existingLogout == previous) {
+		opts.Log.Info("Reconciling SPA logout URL to " + desiredLogout)
+		return desiredLogout, desiredLogout
+	}
+	opts.Log.Warn("Preserving owner-managed SPA logout URL " + existingLogout + " (expected deployment URL is " + desiredLogout + ").")
+	return existingLogout, previous
+}
+
+func spaApplicationUpdate(
+	existing *application,
+	existingRedirects, redirects []string,
+	webOrigin, existingLogout, logout string,
+	apiAccess []requiredResourceAccess,
+) map[string]any {
+	update := map[string]any{}
+	if webOrigin != "" && !stringSlicesEqual(existingRedirects, redirects) {
+		update["spa"] = spaApplication{RedirectURIs: redirects}
+	}
+	if webUpdate, changed := spaWebUpdate(existing, existingLogout, logout); changed {
+		update["web"] = webUpdate
+	}
+	desiredAccess := mergeRequiredResourceAccess(existing.RequiredResourceAccess, apiAccess)
+	if !requiredResourceAccessEqual(existing.RequiredResourceAccess, desiredAccess) {
+		update["requiredResourceAccess"] = desiredAccess
+	}
+	return update
+}
+
+func spaWebUpdate(existing *application, existingLogout, logout string) (webApplication, bool) {
+	update := webApplication{}
+	changed := false
+	if existing.Web == nil || existing.Web.ImplicitGrantSettings == nil ||
+		existing.Web.ImplicitGrantSettings.EnableAccessTokenIssuance ||
+		existing.Web.ImplicitGrantSettings.EnableIDTokenIssuance {
+		update.ImplicitGrantSettings = &implicitGrantSettings{}
+		changed = true
+	}
+	if existingLogout != logout {
+		update.LogoutURL = logout
+		changed = true
+	}
+	return update, changed
+}
+
 func logoutTarget(webOrigin string) string {
 	if strings.TrimSpace(webOrigin) == "" {
 		return ""
@@ -578,10 +608,7 @@ func logoutTarget(webOrigin string) string {
 }
 
 func reconcileRedirectURIs(existing, previous []string, desired string, removed, added *[]string) []string {
-	previousSet := map[string]bool{}
-	for _, uri := range previous {
-		previousSet[uri] = true
-	}
+	previousSet := stringSet(previous)
 	existingSet := map[string]bool{}
 	result := make([]string, 0, len(existing)+1)
 	for _, uri := range existing {
@@ -594,21 +621,35 @@ func reconcileRedirectURIs(existing, previous []string, desired string, removed,
 			result = append(result, trimmed)
 			continue
 		}
-		if previousSet[trimmed] || isSWAManagedURI(trimmed) {
-			if removed != nil {
-				*removed = append(*removed, trimmed)
-			}
+		if isObsoleteManagedURI(trimmed, previousSet) {
+			appendOptional(removed, trimmed)
 			continue
 		}
 		result = append(result, trimmed)
 	}
 	if desired != "" && !existingSet[desired] {
 		result = append(result, desired)
-		if added != nil {
-			*added = append(*added, desired)
-		}
+		appendOptional(added, desired)
 	}
 	return result
+}
+
+func stringSet(values []string) map[string]bool {
+	result := make(map[string]bool, len(values))
+	for _, value := range values {
+		result[value] = true
+	}
+	return result
+}
+
+func isObsoleteManagedURI(uri string, previous map[string]bool) bool {
+	return previous[uri] || isSWAManagedURI(uri)
+}
+
+func appendOptional(target *[]string, value string) {
+	if target != nil {
+		*target = append(*target, value)
+	}
 }
 
 func isSWAManagedURI(raw string) bool {
@@ -621,31 +662,30 @@ func isSWAManagedURI(raw string) bool {
 }
 
 func mergeRequiredResourceAccess(existing, desired []requiredResourceAccess) []requiredResourceAccess {
+	desiredByApp := map[string]requiredResourceAccess{}
+	for _, wanted := range desired {
+		desiredByApp[strings.ToLower(wanted.ResourceAppID)] = wanted
+	}
 	result := make([]requiredResourceAccess, 0, len(existing)+len(desired))
+	seen := map[string]bool{}
 	for _, entry := range existing {
-		replaced := false
-		for _, wanted := range desired {
-			if strings.EqualFold(entry.ResourceAppID, wanted.ResourceAppID) {
+		key := strings.ToLower(entry.ResourceAppID)
+		if wanted, ok := desiredByApp[key]; ok {
+			if !seen[key] {
 				result = append(result, wanted)
-				replaced = true
-				break
+				seen[key] = true
 			}
+			continue
 		}
-		if !replaced {
-			result = append(result, entry)
-		}
+		result = append(result, entry)
 	}
 	for _, wanted := range desired {
-		found := false
-		for _, entry := range result {
-			if strings.EqualFold(entry.ResourceAppID, wanted.ResourceAppID) {
-				found = true
-				break
-			}
+		key := strings.ToLower(wanted.ResourceAppID)
+		if seen[key] {
+			continue
 		}
-		if !found {
-			result = append(result, wanted)
-		}
+		result = append(result, wanted)
+		seen[key] = true
 	}
 	return result
 }
@@ -675,66 +715,85 @@ func normalizeRRA(items []requiredResourceAccess) []requiredResourceAccess {
 	return result
 }
 
+type permissionGrant struct {
+	ID          string `json:"id"`
+	ClientID    string `json:"clientId"`
+	ConsentType string `json:"consentType"`
+	ResourceID  string `json:"resourceId"`
+	Scope       string `json:"scope"`
+}
+
 func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, spaSPID, apiSPID string) error {
-	desiredScope := browserScopeValue
 	if strings.HasPrefix(spaSPID, dryRunPlaceholderID) || strings.HasPrefix(apiSPID, dryRunPlaceholderID) {
-		opts.Log.Info("Dry-run: would ensure administrator consent grant (AllPrincipals) for browser scope " + desiredScope + ".")
+		opts.Log.Info("Dry-run: would ensure administrator consent grant (AllPrincipals) for browser scope " + browserScopeValue + ".")
 		return nil
 	}
-	query := url.Values{}
-	query.Set("$filter", "clientId eq '"+escapeOData(spaSPID)+"'")
-	query.Set("$select", "id,clientId,consentType,principalId,resourceId,scope")
-	var grants []struct {
-		ID          string `json:"id"`
-		ClientID    string `json:"clientId"`
-		ConsentType string `json:"consentType"`
-		ResourceID  string `json:"resourceId"`
-		Scope       string `json:"scope"`
+	grants, err := listPermissionGrants(ctx, graph, spaSPID)
+	if err != nil {
+		return err
 	}
-	if _, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant"); err != nil {
-		return graphActionError("read delegated permission grants", err)
-	}
-	var matching []int
-	for i, grant := range grants {
-		if strings.EqualFold(grant.ResourceID, apiSPID) && strings.EqualFold(grant.ConsentType, "AllPrincipals") {
-			matching = append(matching, i)
-		}
-	}
-	if len(matching) > 1 {
+	matching, count := matchingAdminGrants(grants, apiSPID)
+	if count > 1 {
 		return fmt.Errorf("multiple administrator consent grants exist for SPA %s to API %s; refusing duplicate selection", spaSPID, apiSPID)
 	}
-	if len(matching) == 1 {
-		grant := grants[matching[0]]
-		if strings.TrimSpace(grant.Scope) == desiredScope {
-			return nil
-		}
-		if graph.DryRun {
-			opts.Log.Info("Dry-run: would update administrator consent scope to least privilege " + desiredScope + ".")
-			return nil
-		}
-		if err := graph.patch(ctx, "/oauth2PermissionGrants/"+url.PathEscape(grant.ID), map[string]any{"scope": desiredScope}); err != nil {
-			return graphActionError("update administrator consent grant", err)
-		}
-		opts.Log.Success("Reconciled administrator consent scope to " + desiredScope)
-		return nil
+	if count == 1 {
+		return reconcileAdminConsentGrant(ctx, graph, opts, matching)
 	}
 	if graph.DryRun {
-		opts.Log.Info("Dry-run: would create administrator consent grant (AllPrincipals) for browser scope " + desiredScope + ".")
+		opts.Log.Info("Dry-run: would create administrator consent grant (AllPrincipals) for browser scope " + browserScopeValue + ".")
 		return nil
-	}
-	var created struct {
-		ID string `json:"id"`
 	}
 	body := map[string]any{
 		"clientId":    spaSPID,
 		"consentType": "AllPrincipals",
 		"resourceId":  apiSPID,
-		"scope":       desiredScope,
+		"scope":       browserScopeValue,
+	}
+	var created struct {
+		ID string `json:"id"`
 	}
 	if err := graph.post(ctx, "/oauth2PermissionGrants", body, &created); err != nil {
 		return graphActionError("create administrator consent grant", err)
 	}
-	opts.Log.Success("Granted administrator consent for browser scope " + desiredScope)
+	opts.Log.Success("Granted administrator consent for browser scope " + browserScopeValue)
+	return nil
+}
+
+func listPermissionGrants(ctx context.Context, graph *graphClient, spaSPID string) ([]permissionGrant, error) {
+	query := url.Values{}
+	query.Set(queryFilterKey, "clientId eq '"+escapeOData(spaSPID)+"'")
+	query.Set(querySelectKey, "id,clientId,consentType,principalId,resourceId,scope")
+	var grants []permissionGrant
+	if _, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant"); err != nil {
+		return nil, graphActionError("read delegated permission grants", err)
+	}
+	return grants, nil
+}
+
+func matchingAdminGrants(grants []permissionGrant, apiSPID string) (permissionGrant, int) {
+	var match permissionGrant
+	count := 0
+	for _, grant := range grants {
+		if strings.EqualFold(grant.ResourceID, apiSPID) && strings.EqualFold(grant.ConsentType, "AllPrincipals") {
+			match = grant
+			count++
+		}
+	}
+	return match, count
+}
+
+func reconcileAdminConsentGrant(ctx context.Context, graph *graphClient, opts Options, grant permissionGrant) error {
+	if strings.TrimSpace(grant.Scope) == browserScopeValue {
+		return nil
+	}
+	if graph.DryRun {
+		opts.Log.Info("Dry-run: would update administrator consent scope to least privilege " + browserScopeValue + ".")
+		return nil
+	}
+	if err := graph.patch(ctx, "/oauth2PermissionGrants/"+url.PathEscape(grant.ID), map[string]any{"scope": browserScopeValue}); err != nil {
+		return graphActionError("update administrator consent grant", err)
+	}
+	opts.Log.Success("Reconciled administrator consent scope to " + browserScopeValue)
 	return nil
 }
 

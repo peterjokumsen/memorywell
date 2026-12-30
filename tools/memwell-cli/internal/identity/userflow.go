@@ -75,7 +75,7 @@ func userFlowDescription(opts Options) string {
 func desiredUserFlowBody(opts Options, spaClientID, providerID string) map[string]any {
 	const emailPattern = `^[^@\s]+@[^@\s]+\.[^@\s]+$`
 	return map[string]any{
-		"@odata.type": emailOTPFlowODataType,
+		odataTypeKey:  emailOTPFlowODataType,
 		"displayName": userFlowDisplayName(opts),
 		"description": userFlowDescription(opts),
 		"priority":    500,
@@ -85,15 +85,15 @@ func desiredUserFlowBody(opts Options, spaClientID, providerID string) map[strin
 			},
 		},
 		"onInteractiveAuthFlowStart": map[string]any{
-			"@odata.type":     "#microsoft.graph.onInteractiveAuthFlowStartExternalUsersSelfServiceSignUp",
+			odataTypeKey:      "#microsoft.graph.onInteractiveAuthFlowStartExternalUsersSelfServiceSignUp",
 			"isSignUpAllowed": true,
 		},
 		"onAuthenticationMethodLoadStart": map[string]any{
-			"@odata.type":       "#microsoft.graph.onAuthenticationMethodLoadStartExternalUsersSelfServiceSignUp",
+			odataTypeKey:        "#microsoft.graph.onAuthenticationMethodLoadStartExternalUsersSelfServiceSignUp",
 			"identityProviders": []map[string]any{{"id": providerID}},
 		},
 		"onAttributeCollection": map[string]any{
-			"@odata.type": "#microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp",
+			odataTypeKey: "#microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp",
 			"attributes": []map[string]any{
 				{
 					"id":                    "email",
@@ -137,7 +137,7 @@ func desiredUserFlowBody(opts Options, spaClientID, providerID string) map[strin
 			},
 		},
 		"onUserCreateStart": map[string]any{
-			"@odata.type":      "#microsoft.graph.onUserCreateStartExternalUsersSelfServiceSignUp",
+			odataTypeKey:       "#microsoft.graph.onUserCreateStartExternalUsersSelfServiceSignUp",
 			"userTypeToCreate": "member",
 		},
 	}

@@ -168,7 +168,7 @@ func validateHTTPSURL(raw, label string) error {
 
 func graphActionError(action string, err error) error {
 	var perr *graphError
-	if ok := asGraphError(err, &perr); ok && perr.permissionDenied() {
+	if asGraphError(err, &perr) && perr.permissionDenied() {
 		return fmt.Errorf("Microsoft Graph permission denied while trying to %s: %w. Required delegated permissions: %s. Assign an Entra role such as Application Administrator or Cloud Application Administrator and External ID User Flow Administrator, then sign in to the target tenant (`az login --tenant <tenant-id>`). No partial changes were saved.",
 			action, err, graphScopeHint)
 	}

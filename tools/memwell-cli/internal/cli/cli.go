@@ -786,9 +786,10 @@ func identityCommand(ctx context.Context, rc *RunContext, args []string) int {
 	webOrigin := fs.String("web-origin", "", "HTTPS Static Web App origin for SPA redirect/logout reconciliation")
 	outputs := fs.String("outputs", "", "alternate outputs file")
 	jsonOut := fs.Bool("json", false, "emit machine-readable status JSON")
-	yes := fs.Bool("yes", false, "alias for --authorize")
-	fs.BoolVar(yes, "y", false, "alias for --authorize")
-	fs.BoolVar(yes, nonInteractiveFlag, false, "alias for --authorize")
+	const authorizeAliasUsage = "alias for --authorize"
+	yes := fs.Bool("yes", false, authorizeAliasUsage)
+	fs.BoolVar(yes, "y", false, authorizeAliasUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, authorizeAliasUsage)
 	positional, code := parseInterspersed(fs, args[1:])
 	if code >= 0 {
 		return code

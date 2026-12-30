@@ -328,29 +328,35 @@ func (o *Options) inspectEnvironment(ctx context.Context) (groupInfo, []resource
 			return groupInfo{}, nil, 1
 		}
 	}
+	if o.resourceInventoryProblem(resources) {
+		return groupInfo{}, nil, 1
+	}
+	return group, resources, 0
+}
+
+func (o *Options) resourceInventoryProblem(resources []resourceInfo) bool {
 	for _, resource := range resources {
 		if persistentIdentityResource(resource) {
 			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type +
 				") is a persistent identity resource or billing association; keep External ID tenants outside disposable environment resource groups.")
-			return groupInfo{}, nil, 1
+			return true
+		}
+		if len(resource.Tags) == 0 && !taglessResourceAllowed(resource) {
+			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
+			return true
 		}
 		if len(resource.Tags) == 0 {
-			if taglessResourceAllowed(resource) {
-				continue
-			}
-			o.Log.Error("Refusing teardown: resource " + resource.Name + " (" + resource.Type + ") has no classification tags.")
-			return groupInfo{}, nil, 1
+			continue
+		}
+		if reason := o.classificationProblem(resource.Tags); reason != "" && !o.legacyManagedAppClassificationAllowed(resource) {
+			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
+			return true
 		}
 		if reason := o.classificationProblem(resource.Tags); reason != "" {
-			if o.legacyManagedAppClassificationAllowed(resource) {
-				o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
-				continue
-			}
-			o.Log.Error("Refusing teardown: mixed resource " + resource.Name + " (" + resource.Type + ") " + reason + ".")
-			return groupInfo{}, nil, 1
+			o.Log.Detail("Allowing legacy partial classification tags for " + resource.Name + " (" + resource.Type + ").")
 		}
 	}
-	return group, resources, 0
+	return false
 }
 
 func (o *Options) classificationProblem(tags map[string]string) string {

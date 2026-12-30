@@ -17,8 +17,12 @@ import (
 )
 
 const (
-	graphBaseURL   = "https://graph.microsoft.com/v1.0"
-	graphScopeHint = "Application.ReadWrite.All, DelegatedPermissionGrant.ReadWrite.All, EventListener.ReadWrite.All, IdentityProvider.Read.All (and Organization.Read.All if deriving the tenant domain)"
+	graphBaseURL    = "https://graph.microsoft.com/v1.0"
+	graphScopeHint  = "Application.ReadWrite.All, DelegatedPermissionGrant.ReadWrite.All, EventListener.ReadWrite.All, IdentityProvider.Read.All (and Organization.Read.All if deriving the tenant domain)"
+	queryFilterKey  = "$filter"
+	querySelectKey  = "$select"
+	odataTypeKey    = "@odata.type"
+	defaultAudience = "AzureADMyOrg"
 )
 
 // HTTPDoer issues Graph and OIDC discovery HTTP requests. *http.Client
@@ -160,7 +164,7 @@ func compactError(raw string) string {
 	return strings.ReplaceAll(text, "\n", " ")
 }
 
-func (g *graphClient) request(ctx context.Context, method, path string, body any, out any) error {
+func (g *graphClient) request(ctx context.Context, method, path string, body, out any) error {
 	url := path
 	if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
 		if !strings.HasPrefix(path, "/") {

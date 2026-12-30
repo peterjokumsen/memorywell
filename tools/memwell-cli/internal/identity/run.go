@@ -116,7 +116,11 @@ func runBootstrap(ctx context.Context, opts Options) int {
 		opts.Log.Error(err.Error())
 		return 1
 	}
-	updates := bootstrapIdentityUpdates(opts, state, metadata, discoveryURL, providerID, apiReg, spaReg, apiSPID, spaSPID, userFlowID)
+	resources := bootstrapResources{
+		metadata: metadata, discoveryURL: discoveryURL, providerID: providerID,
+		api: apiReg, spa: spaReg, apiSPID: apiSPID, spaSPID: spaSPID, userFlowID: userFlowID,
+	}
+	updates := bootstrapIdentityUpdates(opts, state, resources)
 	if !opts.DryRun {
 		state.updateIdentity(updates)
 		if err := state.saveOutputs(opts.Config); err != nil {
@@ -134,16 +138,19 @@ func runBootstrap(ctx context.Context, opts Options) int {
 	return 0
 }
 
-func bootstrapIdentityUpdates(
-	opts Options,
-	state *identityState,
-	metadata oidcMetadata,
-	discoveryURL string,
-	providerID string,
-	apiReg *apiRegistration,
-	spaReg *spaRegistration,
-	apiSPID, spaSPID, userFlowID string,
-) map[string]any {
+type bootstrapResources struct {
+	metadata     oidcMetadata
+	discoveryURL string
+	providerID   string
+	api          *apiRegistration
+	spa          *spaRegistration
+	apiSPID      string
+	spaSPID      string
+	userFlowID   string
+}
+
+func bootstrapIdentityUpdates(opts Options, state *identityState, resources bootstrapResources) map[string]any {
+	apiReg, spaReg, metadata := resources.api, resources.spa, resources.metadata
 	scopeValues := make([]string, 0, len(apiReg.Scopes))
 	for _, scope := range apiReg.Scopes {
 		if scope.Value != "" && scope.Value != browserScopeValue {
@@ -154,15 +161,15 @@ func bootstrapIdentityUpdates(
 		"tenantId":                state.tenantID,
 		"apiClientId":             apiReg.ClientID,
 		"apiAppObjectId":          apiReg.ObjectID,
-		"apiServicePrincipalId":   apiSPID,
+		"apiServicePrincipalId":   resources.apiSPID,
 		"spaClientId":             spaReg.ClientID,
 		"spaAppObjectId":          spaReg.ObjectID,
-		"spaServicePrincipalId":   spaSPID,
+		"spaServicePrincipalId":   resources.spaSPID,
 		"issuer":                  metadata.Issuer,
-		"discoveryUrl":            discoveryURL,
+		"discoveryUrl":            resources.discoveryURL,
 		"jwksUri":                 metadata.JWKSURI,
-		"userFlowId":              userFlowID,
-		"emailOtpProviderId":      providerID,
+		"userFlowId":              resources.userFlowID,
+		"emailOtpProviderId":      resources.providerID,
 		"scopes":                  scopeValues,
 		"environment":             opts.Config.Environment,
 		"baseName":                opts.Config.BaseName,

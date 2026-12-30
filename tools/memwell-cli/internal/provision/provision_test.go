@@ -454,6 +454,21 @@ func TestProvisionEnvReconcilesIdentityOnlyWhenExplicitlyRequested(t *testing.T)
 	if calls != 1 {
 		t.Fatalf("identity reconciler calls = %d, want 1", calls)
 	}
+	opts3, buf3, _ := newProvisionOptions(t)
+	opts3.ReconcileIdentity = true
+	opts3.Publisher = &stubPublisher{}
+	opts3.Validator = &stubValidator{}
+	opts3.IdentityReconciler = func(context.Context, config.Config, *log.Logger, string) int { return 3 }
+	if code := ProvisionEnv(context.Background(), opts3); code != 3 {
+		t.Fatalf("reconcile failure code = %d, want 3\n%s", code, buf3.String())
+	}
+	opts4, buf4, _ := newProvisionOptions(t)
+	opts4.ReconcileIdentity = true
+	opts4.Publisher = &stubPublisher{}
+	opts4.Validator = &stubValidator{}
+	if code := ProvisionEnv(context.Background(), opts4); code != 1 {
+		t.Fatalf("missing reconciler code = %d, want 1\n%s", code, buf4.String())
+	}
 }
 
 func TestProvisionFunctionsUsesIdentityOutputsAsFallback(t *testing.T) {
