@@ -12,6 +12,11 @@ resource swa 'Microsoft.Web/staticSites@2023-12-01' = {
     name: sku
     tier: sku
   }
+  // SWA Free rejects managed service identities; Standard already supported
+  // SystemAssigned before #583, so keep that behavior only for Standard.
+  identity: {
+    type: sku == 'Free' ? 'None' : 'SystemAssigned'
+  }
   tags: tags
   properties: {}
 }
