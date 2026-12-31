@@ -46,9 +46,16 @@ stack layers, and keep the issue, epic, and PR record resumable. Never merge.
    plain `git push --force`.
 8. Publish or update one issue-scoped PR per documented phase/layer, including
    dependency, stack position, base/head SHA, and validation evidence.
-   Intermediate stack PRs use `Refs #<n>`; closing references apply only when
-   the work reaches the default branch. Never merge, run `gh stack merge`, or
-   bypass protection.
+   Before publishing, verify `./tools/shims/sonar-local --version` and run
+   `./tools/shims/sonar-local` for read-only shared preflight when available
+   and authorized; report `blocked`, `unavailable`, `gate-failed`, `findings`
+   or advisory status explicitly and never treat offline `not-evaluated`
+   capability or a local preflight as authoritative. Use `--submit` only with
+   explicit cloud-upload consent and a clean isolated candidate. Intermediate
+   stack PRs use `Refs #<n>`; closing references apply only when the work
+   reaches the default branch. Never merge, run `gh stack merge`, or bypass
+   protection. Still verify exact-head `Required` and `SonarCloud Code
+Analysis` after pushing.
 9. After all planned layers exist, run the stack-wide convergence pass from
    `docs/STACKED_PRS.md` and `docs/REMEDIATION.md`: snapshot every current
    head/base, check persisted attempts with `ci_attempts`, validate candidates

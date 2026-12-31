@@ -32,8 +32,18 @@ targets and imported via `sonar-project.properties`:
 - CI CLI: the same `sonar.python.coverage.reportPaths` imports
   `coverage/tools/ci-cli/coverage.xml` (Cobertura XML from
   `pnpm exec nx run ci-cli:test:coverage`).
-- Web/agnostic: `sonar.javascript.lcov.reportPaths` (`coverage/**/lcov.info`).
+- Web/agnostic TypeScript: `sonar.javascript.lcov.reportPaths` lists all 18
+  active LCOV reports explicitly (no wildcard): apps `ci-dashboard`,
+  `web-admin`, `web-admin-invite-claim`, `web-capture`, `web-dashboard`,
+  `web-integrations`, `web-perf`, `web-review`, `web-shell`, `web-timeline`;
+  libs `ts-lib-api-client`, `ts-lib-domain`, `web-lib-auth`, `web-lib-ui`;
+  tools `api-plugin`, `ci-cli`, `nx-bicep`, `web-plugin`. Each writes
+  `coverage/<project-path>/lcov.info`; `ci-cli` also writes Cobertura.
 - Go CLI: `sonar.go.coverage.reportPaths` (`coverage/tools/memwell-cli/coverage.out`).
+
+The same exact report sets are declared in `sonar-local.json` for the
+shared local preflight CLI; changing one without the other fails parity
+tests and the shared config validation.
 
 All reports are uploaded in the single `coverage` artifact (preserving the
 coverage directory layout, including an explicit marker when the verified
@@ -224,6 +234,205 @@ GitHub binding/decorations keep posting the SonarCloud required check for
 stacked child PRs; if attribution fails, the job fails closed and the owner
 must resolve the SonarCloud configuration. Existing debt remains tracked by
 #212/#123.
+
+## Local developer preflight (`sonar-local`)
+
+`./tools/shims/sonar-local` (also `./tools/shims/ci sonar-local`) is a thin
+trusted wrapper around the pinned standalone `sonar-local` CLI from
+[`ci-reporting v0.7.0`](https://github.com/peterjokumsen/ci-reporting/releases/tag/v0.7.0).
+The shared binary owns scanner download/pin/checksum, tool cache, capability
+checks, isolated candidate snapshot/provenance, target locking, task polling,
+analysis attribution, quality gate evaluation, paginated findings collection
+and the canonical result contract. Repository code keeps only the wrapper,
+`sonar-local.json`, native coverage commands and offline tests. Local output is
+advisory and never substitutes for `Required`, `SonarCloud Code Analysis`,
+secretless CI authentication or standalone main analysis.
+
+### Pinned release, checksums and trusted wrapper
+
+- Published release: `peterjokumsen/ci-reporting` tag `v0.7.0`
+  (`c2014d80f5bc549ba07cd660356cb2de6ef3c029`), non-draft and
+  non-prerelease. The wrapper pins the exact tag, archive names and digests in
+  `tools/ci-cli/memwell_ci/sonar_local.py`; floating tags, `latest`, v2 or
+  legacy result parsers are not supported.
+- Platform assets are `sonar-local-v0.7.0-<platform>.tar.gz` with matching
+  `.sha256` files and extracted binary digests:
+
+| Platform      | Asset                                     | Archive SHA-256                                                    | Binary SHA-256                                                     |
+| ------------- | ----------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| linux-amd64   | `sonar-local-v0.7.0-linux-amd64.tar.gz`   | `23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8` | `f79ae335b2e6da643b601d1f9e35c61866408b8224d672d3d52a723168ee205a` |
+| linux-arm64   | `sonar-local-v0.7.0-linux-arm64.tar.gz`   | `97bf9e67d978b6ada3ebefd97ec0fac41b1721fcc6b88a322896fe54341c0d52` | `c49bec244d4afe361683c91b317b0ec3b8191ab21c474961f83f437ea64f1c20` |
+| darwin-amd64  | `sonar-local-v0.7.0-darwin-amd64.tar.gz`  | `c888d1705acfbff2cadd953c701f8190f0a2bd032c8253bc4c315ab9e42a97be` | `75ffa9d7ae11b8215379b7a5f86ded8b12462168e55dc0e2f65a4459c1c56bd0` |
+| darwin-arm64  | `sonar-local-v0.7.0-darwin-arm64.tar.gz`  | `376275ebfdadfa19b8e9d3a63057625afd453a12dad6696b79a7a668d8cc0351` | `89db9c928c2aaf2bd6b495cc24a86fd2ebd7ed352b65c4c4ebdc1ccd6654789e` |
+| windows-amd64 | `sonar-local-v0.7.0-windows-amd64.tar.gz` | `f33942068cc95fe6a45c111246e77afa4e00b631c1b4373ece09c00b6c0d8416` | `f8acd8f7d54a0d091f6b4f55f64078592929be85866d9ed2e0061489e3ffb746` |
+
+- On first use the wrapper downloads the current platform archive from that
+  exact release, verifies its SHA-256, extracts exactly one expected regular
+  binary (rejecting traversal, links and extra members), verifies the extracted
+  binary SHA-256 and requires `--version` to print `sonar-local v0.7.0`. Every
+  later invocation re-verifies the cached binary digest and version; a
+  tampered cache is rejected rather than executed. The cache lives under
+  `${XDG_CACHE_HOME:-~/.cache}/memorywell/sonar-local/v0.7.0/<platform>/`, so
+  developers need no `ci-reporting` checkout or Go compiler. The binary is a
+  statically packaged build; no scanner or Sonar API implementation is
+  vendored in this repository.
+- Wrapper invocation preserves arguments, stdout JSON, stderr diagnostics and
+  the binary's numeric exit status. The wrapper adds no second result parser.
+- Tagged contract evidence: `contracts/sonar-local/v1/SHA256SUMS`
+  (`65276c1decdc7af3814482ba24e960ddd96e65c5fb42a92f1fc298410c9fd255`, schema
+  `6eb3077a184098e0c6155ca8b6e12188e979164142269e1774a08dfa373d5294`) and
+  `agent-skills` release `sonar-scan/v1.0.1`
+  (`dda096f097ecce21d5a826ea1538910f313ef8e0`, evaluator
+  `1f7d58cccf163fc15c4e8118faaffb9a96b2ca8fd101c0f69b7c1e3d5281087f`) were
+  verified from their exact published tags. Offline tests use checked-in,
+  checksum-verified copies under
+  `tools/ci-cli/tests/fixtures/sonar-local/released/`.
+
+### Coverage configuration and native commands
+
+`sonar-local.json` (config `schemaVersion: 1`) declares explicit argv arrays
+(no shell evaluation) and unique report paths that match
+`sonar-project.properties` exactly:
+
+- `python-backends`: native Nx `test:coverage` for `backends-core` and
+  `backends-bff` with `--skip-nx-cache`, producing the two Python Cobertura XML
+  reports.
+- `ci-cli`: native Nx `ci-cli:test:coverage` with `--skip-nx-cache`, producing
+  the CI CLI Cobertura XML and TypeScript LCOV report.
+- `typescript`: native Nx `test:coverage` for the remaining 17 active Angular,
+  library and tool projects with `--skip-nx-cache`, producing their LCOV
+  reports.
+- `go`: native Nx `memwell-cli:test:coverage` with `--skip-nx-cache`,
+  producing the Go coverprofile.
+
+The retired `backends-workers` project/report is not restored. Coverage is
+always full-repository and fresh; preflight is not an affected-only substitute
+for the official full/affected CI rules. The shared binary removes declared
+stale reports before each run, executes commands with credential-like
+environment variables stripped, requires fresh non-empty regular non-symlink
+report files, validates format/content/digests, and fails closed with
+`unavailable` (exit 3) for missing, stale, partial, malformed or affected-only
+coverage. Generated coverage, results and tool caches stay under ignored
+`coverage/`, `dist/sonar-local/` and `.cache/` paths.
+
+### Usage and capability boundaries
+
+Default invocation is read-only offline preflight. It requires no credential,
+makes no SonarCloud API call and does not download or run the scanner:
+
+```sh
+./tools/shims/sonar-local
+./tools/shims/sonar-local --result dist/sonar-local/preflight.json
+./tools/shims/sonar-local --version
+```
+
+A clean committed candidate is required. The shared binary proposes a unique
+target in the reserved `local-<candidate-sha12>-<unique-run-id>` namespace,
+runs the configured native coverage commands, validates every report and writes
+the canonical result JSON to stdout and the result file (default
+`dist/sonar-local/result.json`); human diagnostics go to stderr. Offline
+preflight records capability, gate and findings as `not-evaluated`; preflight
+`passed` means local readiness only, never evidence of cloud analysis or a
+quality gate result.
+
+Explicit cloud submission requires owner consent documented for the run and
+uses `--submit` with `SONAR_TOKEN` from the environment only (never a CLI
+argument, tracked file, output or log):
+
+```sh
+SONAR_TOKEN=... ./tools/shims/sonar-local --submit \
+  --target local-<candidate-sha12>-<unique-run-id> \
+  --result dist/sonar-local/submit.json
+```
+
+The shared CLI verifies the clean committed candidate, actual HEAD/baseline
+branch attribution, reserved target namespace and availability, host, project
+identity, target lock and read-only capability/analysis-mode evidence
+immediately before upload. It supports verified eligible OSS (public project)
+and paid/trial/team/enterprise ci-based branch analysis; `FREE` plans block
+with `plan-isolation-unavailable`, and unknown/automatic/unverified states
+block rather than assuming branch analysis exists. Local submission never
+targets `main`, `master`, official pull-request analysis or production
+branches, never fabricates an SCM revision/PR ID, and never creates projects,
+changes settings/plans/secrets or deletes branches/analyses. When isolation is
+unavailable, report `blocked` and use IDE Connected Mode instead.
+
+Useful shared flags are `--repo-root`, `--config`, `--result`, `--target`,
+`--submit`, `--scan-timeout`, `--task-timeout`, `--poll-interval`,
+`--max-poll-attempts` and `--version`. Results and diagnostics never contain
+credentials; the scanner receives `SONAR_TOKEN` only in its minimal execution
+environment. CI keeps its secretless OIDC authentication unchanged. Keep lint,
+formatting and unit tests in the normal fast workflow; never run full scans in
+commit hooks.
+
+### Canonical result contract and evaluator
+
+The wrapper emits the released `sonar-local-result` canonical v1 contract
+(`schemaVersion: 1`) with `python`, `go`, `typescript` and `javascript`
+languages, candidate/baseline, project/host/target, submission state, coverage
+scope and per-report format/path/status/bytes/SHA-256, capability evidence,
+exact task/analysis IDs with verified candidate revision, gate conditions,
+findings status/total/items, bounded sanitized diagnostics and advisory
+limitations. There is no v2 or legacy dual parser; unknown versions, fields,
+enums, language relabels, duplicate paths/findings, incomplete coverage and
+mismatched attribution fail closed.
+
+| Exit | Status        | Meaning                                                                                                                          |
+| ---- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | `passed`      | Preflight ready, or explicitly submitted analysis passed the gate with no actionable findings.                                   |
+| `1`  | `invalid`     | Invalid arguments, config, contract or scanner arguments.                                                                        |
+| `2`  | `blocked`     | Policy/precondition refusal: dirty candidate, missing/rejected auth, invalid/colliding target, wrong host/project or plan.       |
+| `3`  | `unavailable` | Missing/invalid/stale/partial coverage, tool/scanner/API/timeout failure, failed task, racing/stale attribution or unknown gate. |
+| `4`  | `gate-failed` | Exact submitted analysis quality gate failed or warned.                                                                          |
+| `5`  | `findings`    | Gate passed but actionable analyzer findings were returned for the exact target.                                                 |
+
+Validate results with the released `sonar-scan/v1.0.1` evaluator using the
+exact current candidate, branch, baseline, project, organization, host and
+target (for example `python3 <skill-dir>/scripts/sonar_result.py --repo-root .
+--result dist/sonar-local/preflight.json --runner-exit-code $? --expected-commit
+"$SHA" --expected-branch "$BRANCH" --expected-baseline-branch main
+--expected-baseline-commit "$BASE_SHA" --expected-project
+peterjokumsen_memorywell --expected-organization peterjokumsen --expected-host
+https://sonarcloud.io`). Evaluator classifications distinguish
+`preflight-ready` from submitted `analysis-passed`, `findings` and
+`gate-failed`, and reject `invalid`, `blocked`, `unsafe-target`,
+`provenance-mismatch`, `incomplete-coverage`, `stale-candidate` and
+`unavailable` as success.
+
+Local results are a separate advisory file/stream contract: they never write
+CI producer reports, `ci-report-sonar`, the dashboard or `ci-reports/`, and
+never overwrite official PR/main analyses. CI still publishes its own
+`ci-report-sonar` evidence and exact-head `Required` / `SonarCloud Code
+Analysis` checks; see [`CI_REPORTING.md`](CI_REPORTING.md). Branch analysis
+also differs from PR/new-code/coverage calculations, so after publication
+always verify exact-head `Required` and `SonarCloud Code Analysis` checks.
+
+### Optional VS Code Connected Mode
+
+When branch isolation is unavailable on the current SonarCloud plan, or for
+editor feedback without upload, use SonarQube for IDE Connected Mode (the
+repository recommends `SonarSource.sonarqube` in `.vscode/extensions.json`).
+Install the extension, bind to organization `peterjokumsen` and project
+`peterjokumsen_memorywell`, and keep the developer token in the IDE secure
+secret store. Never commit tokens, connection files containing secrets or
+generated evidence.
+
+### Agent remediation loop
+
+1. Verify the wrapper/binary version with
+   `./tools/shims/sonar-local --version` when the entry point is available.
+2. Run `./tools/shims/sonar-local` before publishing when local preflight is
+   available and authorized; it needs no live credential. Read the JSON
+   `status`, `diagnostics`, `scope`, `capability`, `gate` and `findings`.
+   Report `blocked`, `unavailable`, `gate-failed`, `findings` and advisory
+   status explicitly; never treat a local pass as authoritative PR evidence.
+3. Fix scoped findings locally, commit, and re-run preflight without pushing.
+   Use `--submit` only with explicit cloud-upload consent, a clean committed
+   candidate, a fresh isolated target and a developer environment token; never
+   loop official main/PR targets or change provider settings/plans.
+4. After pushing/opening a PR, verify exact-head `Required` and
+   `SonarCloud Code Analysis` (using `ci_pr-watch`/`monitor-pr` for stacks).
+   Offline tests, CI and commit hooks require no live token or submission.
 
 ## Fork pull requests
 

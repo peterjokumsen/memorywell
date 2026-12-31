@@ -15,6 +15,7 @@
     "ms-python.vscode-pylance",
     "nrwl.angular-console",
     "redhat.vscode-yaml",
+    "SonarSource.sonarqube",
     "timonwong.shellcheck"
   ]
 }

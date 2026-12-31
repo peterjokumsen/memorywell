@@ -159,6 +159,44 @@ without its conversation history.
   gates or expanding scope. Preserve the three-attempt limit and no-Cloud
   defaults.
 
+## Local Sonar Preflight
+
+- `./tools/shims/sonar-local` (also `./tools/shims/ci sonar-local`) is a thin
+  wrapper around the pinned standalone `ci-reporting` `sonar-local v0.7.0`
+  binary documented in
+  [`docs/SONAR.md`](docs/SONAR.md#local-developer-preflight-sonar-local). The
+  wrapper verifies pinned release archive/binary checksums and exact
+  `--version`; no `ci-reporting` checkout or Go compiler is required and no
+  local scanner/API/contract implementation is duplicated here.
+- Default invocation is read-only offline preflight: it requires no live
+  credential, runs fresh full-scope native Nx `test:coverage --skip-nx-cache`
+  for current Python, Go and TypeScript targets configured in
+  `sonar-local.json`, and emits canonical `sonar-local-result` v1 JSON with
+  stable exit statuses. Offline capability, gate and findings are
+  `not-evaluated`; preflight `passed` is readiness only and never evidence of
+  cloud analysis. Validate results with the released `sonar-scan/v1.0.1`
+  evaluator when available.
+- Run `./tools/shims/sonar-local` before publishing when the entry point is
+  available and local preflight is authorized. Never claim affected-only or
+  partial coverage is full parity. Report `blocked`, `unavailable`, `invalid`,
+  `gate-failed`, `findings` and advisory status explicitly; never present a
+  local advisory result as authoritative PR evidence.
+- Use `--submit` only with explicit cloud-upload consent, a clean committed
+  candidate, a developer-supplied `SONAR_TOKEN` from the environment (never a
+  CLI argument, tracked file, output or log) and a fresh reserved isolated
+  target. The shared CLI verifies plan/capability/analysis-mode immediately
+  before upload; never target production/main, official PR analysis or
+  fabricate an SCM revision/PR ID. Never create projects, change settings,
+  plans or secrets, delete branches/analyses or perform live scans without
+  owner authorization. If branch isolation is unavailable (including Free,
+  unknown or automatic-analysis states), report `blocked` and use IDE Connected
+  Mode.
+- Preserve CI's secretless OIDC authentication, `Required` and
+  `SonarCloud Code Analysis` check names/semantics, coverage thresholds, report
+  paths and `ci-report-sonar` reporting. After publishing, still verify
+  exact-head `Required` and `SonarCloud Code Analysis` checks. Keep offline
+  tests credential-free and do not run full scans in commit hooks.
+
 ## Maintainability & Cognitive Complexity
 
 Treat automation, CI utilities, CLI scripts and infrastructure tooling as

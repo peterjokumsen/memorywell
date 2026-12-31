@@ -112,6 +112,21 @@ Arrays, strings and diagnostic excerpts are bounded. Secret/token patterns
 and private keys are redacted before writing; raw Nx output is never embedded
 in report artifacts.
 
+## Local advisory preflight contract
+
+`./tools/shims/sonar-local` wraps the pinned shared `ci-reporting v0.7.0`
+`sonar-local` binary and emits the separate canonical `sonar-local-result` v1
+contract (`schemaVersion: 1`; statuses and exit codes are documented in
+[`docs/SONAR.md`](SONAR.md#local-developer-preflight-sonar-local)). It is developer
+advisory tooling only: local output stays in stdout and `dist/sonar-local/`,
+never becomes a CI producer report, `ci-report-sonar`, workflow
+aggregate/dashboard input or `Required` evidence, and never overwrites official
+PR/main Sonar analysis. CI keeps its own `ci-report-sonar` scanner, timing and
+gate evidence, secretless OIDC authentication and exact-head `Required` /
+`SonarCloud Code Analysis` checks. Validate local results with the released
+`sonar-scan/v1.0.1` evaluator and still verify exact-head checks after
+publishing.
+
 ## Nx tasks and cache metrics
 
 Structured Nx data comes from Nx's own machine-readable outputs for the
