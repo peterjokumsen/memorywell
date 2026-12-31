@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from .validation import sanitize_text
+
 RELEASE_REPO = "peterjokumsen/ci-reporting"
 RELEASE_TAG = "v0.7.0"
 BINARY_VERSION_OUTPUT = "sonar-local v0.7.0"
@@ -41,6 +43,9 @@ Pass-through options are owned by the pinned binary:
   --max-poll-attempts N   Maximum Compute Engine task polls
   --version               Print the pinned binary version and exit
   --help                  Show this help
+
+Bootstrap failures print a bounded diagnostic to stderr, write no result JSON
+and exit 3; never treat a previous result file as evidence for a failed run.
 """
 
 
@@ -138,17 +143,31 @@ def release_url(asset: ReleaseAsset) -> str:
 
 
 def _default_cache_root() -> Path:
-    configured = os.environ.get("XDG_CACHE_HOME", "").strip()
-    base = Path(configured).expanduser() if configured else Path.home() / ".cache"
+    try:
+        configured = os.environ.get("XDG_CACHE_HOME", "").strip()
+        base = (
+            Path(configured).expanduser()
+            if configured
+            else Path.home() / ".cache"
+        )
+    except (OSError, RuntimeError) as error:
+        raise SonarLocalWrapperError(
+            f"Could not resolve sonar-local cache directory: {error}"
+        ) from error
     return base / "memorywell" / "sonar-local"
 
 
 def _sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+    try:
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError as error:
+        raise SonarLocalWrapperError(
+            f"Could not read pinned sonar-local file: {error}"
+        ) from error
 
 
 def _download(url: str, destination: Path) -> None:
@@ -216,7 +235,13 @@ def _extract_release_binary(
 
 
 def _verify_binary(binary: Path, asset: ReleaseAsset) -> None:
-    if binary.is_symlink() or not binary.is_file():
+    try:
+        link_or_missing = binary.is_symlink() or not binary.is_file()
+    except OSError as error:
+        raise SonarLocalWrapperError(
+            f"Could not inspect cached sonar-local binary: {error}"
+        ) from error
+    if link_or_missing:
         raise SonarLocalWrapperError(
             "Cached sonar-local binary is missing or not a regular file"
         )
@@ -250,12 +275,15 @@ def _verify_binary(binary: Path, asset: ReleaseAsset) -> None:
 def _install_binary(
     asset: ReleaseAsset, binary_path: Path, downloader: Downloader
 ) -> None:
-    cache_dir = binary_path.parent
-    if cache_dir.is_symlink():
-        raise SonarLocalWrapperError("sonar-local cache directory must not be a symlink")
-    cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temp_dir = Path(tempfile.mkdtemp(prefix=".install-", dir=cache_dir))
+    temp_dir: Path | None = None
     try:
+        cache_dir = binary_path.parent
+        if cache_dir.is_symlink():
+            raise SonarLocalWrapperError(
+                "sonar-local cache directory must not be a symlink"
+            )
+        cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        temp_dir = Path(tempfile.mkdtemp(prefix=".install-", dir=cache_dir))
         archive = temp_dir / asset.archive_name
         downloader(release_url(asset), archive)
         actual = _sha256_file(archive)
@@ -267,10 +295,19 @@ def _install_binary(
         extracted = _extract_release_binary(archive, temp_dir, asset)
         _verify_binary(extracted, asset)
         if binary_path.is_symlink():
-            raise SonarLocalWrapperError("sonar-local binary path must not be a symlink")
+            raise SonarLocalWrapperError(
+                "sonar-local binary path must not be a symlink"
+            )
         os.replace(extracted, binary_path)
+    except SonarLocalWrapperError:
+        raise
+    except OSError as error:
+        raise SonarLocalWrapperError(
+            f"Could not install pinned sonar-local binary: {error}"
+        ) from error
     finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def ensure_binary(
@@ -284,7 +321,13 @@ def ensure_binary(
     selected = asset or _asset_for(platform_key or current_platform())
     root = Path(cache_root) if cache_root else _default_cache_root()
     binary = root / RELEASE_TAG / selected.platform / selected.binary_name
-    if binary.exists() or binary.is_symlink():
+    try:
+        exists = binary.exists() or binary.is_symlink()
+    except OSError as error:
+        raise SonarLocalWrapperError(
+            f"Could not inspect sonar-local cache: {error}"
+        ) from error
+    if exists:
         _verify_binary(binary, selected)
         return binary
     _install_binary(selected, binary, downloader or _download)
@@ -303,6 +346,10 @@ def forward_arguments(binary: Path, args: list[str]) -> int:
     return int(completed.returncode)
 
 
+def _bounded_diagnostic(error: BaseException) -> str:
+    return sanitize_text(str(error), 500) or "sonar-local wrapper bootstrap failed"
+
+
 def run_cli(args: list[str]) -> int:
     if args and args[0] in {"-h", "--help"}:
         print(USAGE, end="")
@@ -310,8 +357,8 @@ def run_cli(args: list[str]) -> int:
     try:
         binary = ensure_binary()
         return forward_arguments(binary, args)
-    except SonarLocalWrapperError as error:
-        print(f"sonar-local: {error}", file=sys.stderr)
+    except (SonarLocalWrapperError, OSError, subprocess.SubprocessError) as error:
+        print(f"sonar-local: {_bounded_diagnostic(error)}", file=sys.stderr)
         return EXIT_UNAVAILABLE
 
 

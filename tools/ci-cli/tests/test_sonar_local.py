@@ -385,6 +385,100 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("offline blocked", stderr.getvalue())
 
+    def test_install_filesystem_errors_are_wrapped_and_clean_retry_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = FakeRelease(root)
+            cache = root / "cache-temp-error"
+            with mock.patch.object(
+                sonar_local.tempfile,
+                "mkdtemp",
+                side_effect=PermissionError("cache is unwritable"),
+            ):
+                with self.assertRaisesRegex(
+                    sonar_local.SonarLocalWrapperError, "Could not install"
+                ):
+                    sonar_local.ensure_binary(
+                        asset=fake.asset,
+                        cache_root=cache,
+                        downloader=fake.downloader,
+                    )
+            conflict = root / "cache-conflict"
+            conflict.mkdir()
+            (conflict / "v0.7.0").write_text("not a directory", encoding="utf-8")
+            with self.assertRaisesRegex(
+                sonar_local.SonarLocalWrapperError, "Could not install"
+            ):
+                sonar_local.ensure_binary(
+                    asset=fake.asset,
+                    cache_root=conflict,
+                    downloader=fake.downloader,
+                )
+            retry_cache = root / "cache-retry"
+            with mock.patch.object(
+                sonar_local.os,
+                "replace",
+                side_effect=OSError("disk full token=squ_disk_secret"),
+            ):
+                with self.assertRaisesRegex(
+                    sonar_local.SonarLocalWrapperError, "Could not install"
+                ):
+                    sonar_local.ensure_binary(
+                        asset=fake.asset,
+                        cache_root=retry_cache,
+                        downloader=fake.downloader,
+                    )
+            binary = sonar_local.ensure_binary(
+                asset=fake.asset,
+                cache_root=retry_cache,
+                downloader=fake.downloader,
+            )
+            self.assertTrue(binary.is_file())
+            self.assertEqual(
+                list(binary.parent.parent.glob(".install-*")), []
+            )
+
+    def test_unreadable_cached_binary_error_is_wrapped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = FakeRelease(root)
+            cache = root / "cache"
+            binary = sonar_local.ensure_binary(
+                asset=fake.asset, cache_root=cache, downloader=fake.downloader
+            )
+            with mock.patch.object(
+                Path,
+                "open",
+                side_effect=PermissionError("cached binary is unreadable"),
+            ):
+                with self.assertRaisesRegex(
+                    sonar_local.SonarLocalWrapperError, "Could not read"
+                ):
+                    sonar_local.ensure_binary(
+                        asset=fake.asset,
+                        cache_root=cache,
+                        downloader=fake.downloader,
+                    )
+            self.assertTrue(binary.is_file())
+
+    def test_run_cli_bootstrap_failure_is_sanitized_bounded_and_json_free(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        secret = "squ_super-secret-wrapper-token"
+        failure = PermissionError(
+            f"permission denied token={secret} " + ("x" * 2000)
+        )
+        with mock.patch.object(
+            sonar_local, "ensure_binary", side_effect=failure
+        ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = sonar_local.run_cli(["--result", "dist/sonar-local/result.json"])
+        self.assertEqual(code, 3)
+        self.assertEqual(stdout.getvalue(), "")
+        message = stderr.getvalue()
+        self.assertTrue(message.startswith("sonar-local: "))
+        self.assertNotIn(secret, message)
+        self.assertLessEqual(len(message), 520)
+
     def test_default_cache_root_and_unknown_architecture(self):
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "/tmp/cache-x"}):
             self.assertEqual(
