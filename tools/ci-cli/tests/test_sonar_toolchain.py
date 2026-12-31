@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
-import json
 import tempfile
 import unittest
 import zipfile
@@ -26,84 +25,6 @@ def _archive(path: Path, entries: dict[str, bytes]) -> str:
 
 
 class ScannerToolchainTests(unittest.TestCase):
-    def test_build_scanner_args_matches_ci_shape_and_rejects_credentials(self):
-        args = sonar_scanner.build_scanner_args(
-            project_key="peterjokumsen_memorywell",
-            organization="peterjokumsen",
-            host_url="https://sonarcloud.io",
-            metadata_path="/workspace/.sonarqube/report-task.txt",
-            nodejs_executable="/usr/bin/node",
-            scm_revision="a" * 40,
-            branch_name="local-aaaaaaaaaaaa-0123456789abcdef",
-            branch_target="main",
-            quality_gate_wait=False,
-        )
-        self.assertIn("-Dsonar.host.url=https://sonarcloud.io", args)
-        self.assertIn("-Dsonar.projectKey=peterjokumsen_memorywell", args)
-        self.assertIn(
-            "-Dsonar.scanner.metadataFilePath=/workspace/.sonarqube/report-task.txt",
-            args,
-        )
-        self.assertIn("-Dsonar.nodejs.executable=/usr/bin/node", args)
-        self.assertIn("-Dsonar.scm.revision=" + "a" * 40, args)
-        self.assertIn("-Dsonar.branch.name=local-aaaaaaaaaaaa-0123456789abcdef", args)
-        self.assertIn("-Dsonar.branch.target=main", args)
-        self.assertFalse(any("qualitygate" in arg for arg in args))
-        self.assertFalse(any("sonar.token" in arg.lower() for arg in args))
-        pr_args = sonar_scanner.build_scanner_args(
-            project_key="key",
-            organization="org",
-            host_url="https://sonarcloud.io",
-            metadata_path="report-task.txt",
-            pull_request={
-                "key": "12",
-                "branch": "feat/x",
-                "base": "main",
-                "repository": "owner/repo",
-            },
-        )
-        self.assertIn("-Dsonar.pullrequest.key=12", pr_args)
-        self.assertIn("-Dsonar.qualitygate.wait=true", pr_args)
-        self.assertIn("-Dsonar.qualitygate.timeout=300", pr_args)
-        for bad in (
-            {"scm_revision": "short"},
-            {"pull_request": {"key": "1", "branch": "b", "base": "main"}},
-        ):
-            with self.subTest(bad=bad):
-                with self.assertRaises(sonar_scanner.ScannerToolError):
-                    sonar_scanner.build_scanner_args(
-                        project_key="key",
-                        organization="org",
-                        host_url="https://sonarcloud.io",
-                        metadata_path="report-task.txt",
-                        **bad,
-                    )
-        with self.assertRaises(sonar_scanner.ScannerToolError):
-            sonar_scanner._reject_unsafe_args(["-Dsonar.token=secret"])
-
-    def test_node_compatibility_and_detection(self):
-        self.assertTrue(sonar_scanner.is_compatible_nodejs_version("v24.1.0"))
-        self.assertTrue(sonar_scanner.is_compatible_nodejs_version("22.12.0"))
-        self.assertFalse(sonar_scanner.is_compatible_nodejs_version("22.11.9"))
-        self.assertFalse(sonar_scanner.is_compatible_nodejs_version("bad"))
-        self.assertEqual(
-            sonar_scanner.detect_nodejs_executable(
-                which=lambda name: "/usr/bin/node",
-                run=lambda *args, **kwargs: type(
-                    "Completed", (), {"returncode": 0, "stdout": "v24.2.0\n"}
-                )(),
-            ),
-            "/usr/bin/node",
-        )
-        self.assertIsNone(
-            sonar_scanner.detect_nodejs_executable(
-                which=lambda name: "/usr/bin/node",
-                run=lambda *args, **kwargs: type(
-                    "Completed", (), {"returncode": 0, "stdout": "v20.0.0\n"}
-                )(),
-            )
-        )
-
     def test_ensure_scanner_tool_downloads_verifies_caches_and_reuses(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -152,7 +73,7 @@ class ScannerToolchainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fixture = root / "fixture.zip"
-            digest = _archive(
+            _archive(
                 fixture,
                 {f"sonar-scanner-{VERSION}/bin/sonar-scanner": b"#!/bin/sh\n"},
             )
@@ -206,7 +127,9 @@ class ScannerToolchainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             executable = root / "sonar-scanner"
-            executable.write_text("#!/bin/sh\necho 'SonarScanner CLI 8.5.0.16571'\n", encoding="utf-8")
+            executable.write_text(
+                "#!/bin/sh\necho 'SonarScanner CLI 8.5.0.16571'\n", encoding="utf-8"
+            )
             executable.chmod(0o755)
             output = root / "github-output"
             env_file = root / "github-env"

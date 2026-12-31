@@ -1,10 +1,9 @@
-"""Pinned SonarScanner CLI config, invocation and structured scanner evidence."""
+"""Pinned SonarScanner CLI installation and structured scanner evidence."""
 
 from __future__ import annotations
 
 import hashlib
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -33,8 +32,6 @@ MAX_EXTRACTED_BYTES = 512 * 1024 * 1024
 MAX_ARCHIVE_ENTRIES = 10_000
 DOWNLOAD_ATTEMPTS = 3
 DOWNLOAD_TIMEOUT_SECONDS = 120
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
-UNSAFE_ARG_PATTERNS = ("sonar.token", "sonar.login", "sonar.password")
 
 
 class ScannerToolError(RuntimeError):
@@ -105,125 +102,19 @@ def scanner_evidence(env: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
-def is_compatible_nodejs_version(version: str) -> bool:
-    """Return whether a Node version is supported for Sonar JS/TS/CSS analysis."""
-    raw = str(version or "").strip().lstrip("v")
-    core = raw.split("-", 1)[0].split("+", 1)[0]
-    parts = core.split(".")
-    if len(parts) not in {2, 3} or not all(part.isdigit() for part in parts):
-        return False
-    major, minor = int(parts[0]), int(parts[1])
-    return major == 24 or (major == 22 and minor >= 12)
-
-
-def detect_nodejs_executable(
-    *,
-    which: Callable[[str], str | None] = shutil.which,
-    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
-) -> str | None:
-    node_bin = which("node")
-    if not node_bin:
-        return None
-    try:
-        completed = run(
-            [node_bin, "--version"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if completed.returncode != 0:
-        return None
-    return node_bin if is_compatible_nodejs_version(completed.stdout or "") else None
-
-
-def build_scanner_args(
-    *,
-    project_key: str,
-    organization: str,
-    host_url: str,
-    metadata_path: str,
-    quality_gate_wait: bool = True,
-    quality_gate_timeout: int = 300,
-    nodejs_executable: str | None = None,
-    scm_revision: str | None = None,
-    pull_request: Mapping[str, str] | None = None,
-    branch_name: str | None = None,
-    branch_target: str | None = None,
-    working_directory: str | None = None,
-    project_base_dir: str | None = None,
-) -> list[str]:
-    """Build canonical SonarScanner CLI arguments without credentials."""
-    args = [
-        f"-Dsonar.host.url={host_url}",
-        f"-Dsonar.projectKey={project_key}",
-        f"-Dsonar.organization={organization}",
-        f"-Dsonar.scanner.metadataFilePath={metadata_path}",
-    ]
-    if project_base_dir:
-        args.append(f"-Dsonar.projectBaseDir={project_base_dir}")
-    if working_directory:
-        args.append(f"-Dsonar.working.directory={working_directory}")
-    if quality_gate_wait:
-        args.extend(
-            [
-                "-Dsonar.qualitygate.wait=true",
-                f"-Dsonar.qualitygate.timeout={quality_gate_timeout}",
-            ]
-        )
-    if nodejs_executable:
-        args.append(f"-Dsonar.nodejs.executable={nodejs_executable}")
-    if scm_revision is not None:
-        revision = scm_revision.strip().lower()
-        if not SHA40_RE.fullmatch(revision):
-            raise ScannerToolError("Sonar SCM revision must be a 40-character lowercase commit SHA")
-        args.append(f"-Dsonar.scm.revision={revision}")
-    if pull_request is not None:
-        args.extend(_pull_request_args(pull_request))
-    if branch_name:
-        args.extend([f"-Dsonar.branch.name={branch_name}"])
-    if branch_target:
-        args.append(f"-Dsonar.branch.target={branch_target}")
-    _reject_unsafe_args(args)
-    return args
-
-
-def _pull_request_args(values: Mapping[str, str]) -> list[str]:
-    required = ("key", "branch", "base", "repository")
-    missing = [key for key in required if not str(values.get(key, "")).strip()]
-    if missing:
-        raise ScannerToolError(
-            "Sonar pull-request arguments require: " + ", ".join(missing)
-        )
-    return [
-        f"-Dsonar.pullrequest.key={values['key']}",
-        f"-Dsonar.pullrequest.branch={values['branch']}",
-        f"-Dsonar.pullrequest.base={values['base']}",
-        "-Dsonar.pullrequest.provider=github",
-        f"-Dsonar.pullrequest.github.repository={values['repository']}",
-    ]
-
-
-def _reject_unsafe_args(args: list[str]) -> None:
-    for arg in args:
-        lowered = arg.lower()
-        if any(marker in lowered for marker in UNSAFE_ARG_PATTERNS):
-            raise ScannerToolError("Refusing scanner argument containing credentials")
-
-
 def _default_downloader(url: str, destination: Path) -> None:
     last_error: Exception | None = None
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         try:
             _download_once(url, destination)
             return
-        except OSError as error:
+        except (OSError, ScannerToolError) as error:
             last_error = error
             if attempt < DOWNLOAD_ATTEMPTS:
                 time.sleep(attempt)
-    raise ScannerToolError(f"Scanner archive download failed: {last_error}") from last_error
+    raise ScannerToolError(
+        f"Scanner archive download failed: {last_error}"
+    ) from last_error
 
 
 def _download_once(url: str, destination: Path) -> None:

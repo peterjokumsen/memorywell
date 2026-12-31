@@ -1,4 +1,4 @@
-"""Explicit SonarCloud quality gate verification and shared API primitives."""
+"""Explicit SonarCloud quality gate verification."""
 
 from __future__ import annotations
 
@@ -11,17 +11,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-GATE_PASSED = "passed"
-GATE_FAILED = "failed"
-GATE_WARNING = "warning"
-GATE_UNKNOWN = "unknown"
-
 
 class SonarGateError(RuntimeError):
     """Raised when the SonarCloud gate cannot be verified as passing."""
 
 
-def http_get_json(url: str, token: str) -> dict[str, Any]:
+def _http_get_json(url: str, token: str) -> dict[str, Any]:
     credentials = base64.b64encode(f"{token}:".encode("utf-8")).decode("ascii")
     request = urllib.request.Request(
         url,
@@ -41,10 +36,6 @@ def http_get_json(url: str, token: str) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise SonarGateError(f"Unexpected SonarCloud response from {url}")
     return payload
-
-
-def _http_get_json(url: str, token: str) -> dict[str, Any]:
-    return http_get_json(url, token)
 
 
 def parse_metadata(path: Path) -> tuple[str, str, str]:
@@ -75,38 +66,11 @@ def _task_status(task: dict[str, Any], ce_task_id: str) -> str:
         raise SonarGateError(
             f"SonarCloud task {ce_task_id} ended with status {status}. {message}".strip()
         )
-    if status not in {"PENDING", "IN_PROGRESS", "QUEUED"}:
+    if status not in {"PENDING", "IN_PROGRESS"}:
         raise SonarGateError(
             f"SonarCloud task {ce_task_id} response did not contain a valid status."
         )
     return status
-
-
-def poll_task(
-    server_url: str,
-    ce_task_id: str,
-    token: str,
-    timeout_seconds: int = 600,
-    poll_seconds: int = 5,
-    http_get: Callable[[str, str], dict[str, Any]] = http_get_json,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-    timings: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Poll one exact Compute Engine task until SUCCESS with a bounded timeout."""
-    deadline = clock() + timeout_seconds
-    while True:
-        task_json = http_get(f"{server_url}/api/ce/task?id={ce_task_id}", token)
-        if timings is not None:
-            timings["pollCount"] = int(timings.get("pollCount") or 0) + 1
-        task = task_json.get("task") if isinstance(task_json.get("task"), dict) else {}
-        if _task_status(task, ce_task_id) == "SUCCESS":
-            return task
-        if clock() >= deadline:
-            raise SonarGateError(
-                f"Timed out waiting for SonarCloud task {ce_task_id} (timeout {timeout_seconds}s)."
-            )
-        sleep(poll_seconds)
 
 
 def _wait_for_analysis_id(
@@ -120,18 +84,19 @@ def _wait_for_analysis_id(
     clock: Callable[[], float],
     timings: dict[str, Any] | None = None,
 ) -> str:
-    task = poll_task(
-        server_url,
-        ce_task_id,
-        token,
-        timeout_seconds,
-        poll_seconds,
-        http_get,
-        sleep,
-        clock,
-        timings,
-    )
-    return str(task.get("analysisId") or "")
+    deadline = clock() + timeout_seconds
+    while True:
+        task_json = http_get(f"{server_url}/api/ce/task?id={ce_task_id}", token)
+        if timings is not None:
+            timings["pollCount"] = int(timings.get("pollCount") or 0) + 1
+        task = task_json.get("task") if isinstance(task_json.get("task"), dict) else {}
+        if _task_status(task, ce_task_id) == "SUCCESS":
+            return str(task.get("analysisId") or "")
+        if clock() >= deadline:
+            raise SonarGateError(
+                f"Timed out waiting for SonarCloud task {ce_task_id} (timeout {timeout_seconds}s)."
+            )
+        sleep(poll_seconds)
 
 
 def _elapsed_seconds(started: float, clock: Callable[[], float]) -> float:
@@ -152,53 +117,6 @@ def _failed_conditions(conditions: list[Any]) -> str:
         if isinstance(item, dict) and item.get("status") != "OK"
     ]
     return "; ".join(failed) if failed else "unknown"
-
-
-def normalize_gate_status(raw_status: str) -> str:
-    """Map SonarCloud quality gate raw status to the shared contract status."""
-    normalized = str(raw_status or "").strip().upper()
-    if normalized == "OK":
-        return GATE_PASSED
-    if normalized == "ERROR":
-        return GATE_FAILED
-    if normalized == "WARN":
-        return GATE_WARNING
-    return GATE_UNKNOWN
-
-
-def normalize_gate_conditions(conditions: Any) -> list[dict[str, str]]:
-    """Normalize Sonar gate conditions into bounded contract fields."""
-    normalized: list[dict[str, str]] = []
-    if not isinstance(conditions, list):
-        return normalized
-    for item in conditions:
-        if not isinstance(item, dict):
-            continue
-        normalized.append(
-            {
-                "metricKey": str(item.get("metricKey") or item.get("metric") or ""),
-                "status": str(item.get("status") or ""),
-                "actualValue": str(item.get("actualValue") or ""),
-                "errorThreshold": str(item.get("errorThreshold") or ""),
-                "comparator": str(item.get("comparator") or ""),
-            }
-        )
-    return normalized
-
-
-def fetch_quality_gate(
-    server_url: str,
-    analysis_id: str,
-    token: str,
-    http_get: Callable[[str, str], dict[str, Any]] = http_get_json,
-) -> tuple[str, list[Any]]:
-    gate_json = http_get(
-        f"{server_url}/api/qualitygates/project_status?analysisId={analysis_id}", token
-    )
-    project_status = (
-        gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
-    )
-    return str(project_status.get("status") or ""), _gate_conditions(project_status)
 
 
 def _write_report(path: Path | None, payload: dict[str, Any]) -> None:
@@ -227,6 +145,30 @@ def _gate_payload(timings: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _poll_gate_analysis(
+    server_url: str,
+    ce_task_id: str,
+    token: str,
+    timeout_seconds: int,
+    poll_seconds: int,
+    http_get: Callable[[str, str], dict[str, Any]],
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+    timings: dict[str, Any],
+) -> str:
+    return _wait_for_analysis_id(
+        server_url,
+        ce_task_id,
+        token,
+        timeout_seconds,
+        poll_seconds,
+        http_get,
+        sleep,
+        clock,
+        timings,
+    )
+
+
 def _check_gate_status(
     server_url: str,
     analysis_id: str,
@@ -237,10 +179,15 @@ def _check_gate_status(
     timings: dict[str, Any],
 ) -> str:
     gate_started = clock()
-    gate_status, conditions = fetch_quality_gate(
-        server_url, analysis_id, token, http_get
+    gate_json = http_get(
+        f"{server_url}/api/qualitygates/project_status?analysisId={analysis_id}", token
     )
     timings["gateQuerySeconds"] = _elapsed_seconds(gate_started, clock)
+    project_status = (
+        gate_json.get("projectStatus") if isinstance(gate_json.get("projectStatus"), dict) else {}
+    )
+    gate_status = str(project_status.get("status") or "")
+    conditions = _gate_conditions(project_status)
     payload["gateStatus"] = gate_status or "unknown"
     payload["conditions"] = conditions
     if gate_status == "OK":
@@ -269,7 +216,7 @@ def _verify_gate_session(
     payload["ceTaskId"] = ce_task_id
     wait_started = clock()
     try:
-        analysis_id = _wait_for_analysis_id(
+        analysis_id = _poll_gate_analysis(
             server_url, ce_task_id, token, timeout_seconds, poll_seconds,
             http_get, sleep, clock, timings,
         )
