@@ -175,7 +175,9 @@ without its conversation history.
   stable exit statuses. Offline capability, gate and findings are
   `not-evaluated`; preflight `passed` is readiness only and never evidence of
   cloud analysis. Validate results with the released `sonar-scan/v1.0.1`
-  evaluator when available.
+  evaluator when available. Wrapper bootstrap failures report a bounded stderr
+  diagnostic, write no result JSON and exit `3`; never reuse a stale result
+  file as evidence for a failed run.
 - Run `./tools/shims/sonar-local` before publishing when the entry point is
   available and local preflight is authorized. Never claim affected-only or
   partial coverage is full parity. Report `blocked`, `unavailable`, `invalid`,

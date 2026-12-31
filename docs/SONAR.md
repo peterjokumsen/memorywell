@@ -13,7 +13,9 @@ Automatic analysis is disabled for the bound project.
 - Java 21 (`java-version`) and the pinned official generic SonarScanner CLI
   (`.github/toolchains/sonarscanner-version` and
   `.github/toolchains/sonarscanner-sha256`). The scanner binary distribution is
-  downloaded from `binaries.sonarsource.com`, checksum-verified and cached
+  downloaded from `binaries.sonarsource.com` over HTTPS only (TLS 1.2 minimum,
+  certificate verification enabled, non-HTTPS initial URLs and redirect hops
+  rejected before following), checksum-verified and cached
   (`~/.local/share/memorywell/sonarscanner`); cached installs are re-verified
   against the checksum before use. No SonarScanner for .NET, .NET SDK or NuGet
   tool is required after #493.
@@ -278,6 +280,12 @@ secretless CI authentication or standalone main analysis.
   vendored in this repository.
 - Wrapper invocation preserves arguments, stdout JSON, stderr diagnostics and
   the binary's numeric exit status. The wrapper adds no second result parser.
+- Expected wrapper bootstrap/filesystem failures (unwritable cache, unreadable
+  or tampered cached binary, conflicting paths, failed replacement or disk
+  errors) are converted to a bounded credential-safe stderr diagnostic and
+  exit `3` (`unavailable`). They do not emit canonical JSON; any previous
+  result file at the same path is stale and must never count as success or
+  evidence for the failed run. Clear the cache cause and retry cleanly.
 - Tagged contract evidence: `contracts/sonar-local/v1/SHA256SUMS`
   (`65276c1decdc7af3814482ba24e960ddd96e65c5fb42a92f1fc298410c9fd255`, schema
   `6eb3077a184098e0c6155ca8b6e12188e979164142269e1774a08dfa373d5294`) and

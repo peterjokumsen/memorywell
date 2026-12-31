@@ -74,6 +74,14 @@ class SonarLocalDocumentationTests(unittest.TestCase):
             "ci-report-sonar",
             "ci-reports/",
             "commit hooks",
+            "wrapper bootstrap/filesystem failures",
+            "bounded credential-safe stderr diagnostic",
+            "exit `3`",
+            "do not emit canonical json",
+            "stale and must never count as success",
+            "tls 1.2 minimum",
+            "non-https initial urls and redirect hops",
+            "rejected before following",
         )
         for term in required_terms:
             self.assertIn(_normalized(term), normalized, term)
@@ -126,6 +134,9 @@ class SonarLocalDocumentationTests(unittest.TestCase):
             "sonar-local-result",
             "not-evaluated",
             "sonar-scan/v1.0.1",
+            "wrapper bootstrap failures",
+            "write no result json and exit `3`",
+            "never reuse a stale result file",
             "before publishing",
             "blocked",
             "unavailable",
@@ -181,6 +192,8 @@ class SonarLocalDocumentationTests(unittest.TestCase):
             "secretless OIDC",
             "exact-head `Required`",
             "sonar-scan/v1.0.1",
+            "A wrapper bootstrap failure exits `3` with\nno result JSON",
+            "stale result files are never evidence",
         ):
             self.assertIn(term, reporting)
         self.assertIn("docs/SONAR.md", reporting)

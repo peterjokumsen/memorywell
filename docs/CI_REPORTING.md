@@ -123,9 +123,10 @@ never becomes a CI producer report, `ci-report-sonar`, workflow
 aggregate/dashboard input or `Required` evidence, and never overwrites official
 PR/main Sonar analysis. CI keeps its own `ci-report-sonar` scanner, timing and
 gate evidence, secretless OIDC authentication and exact-head `Required` /
-`SonarCloud Code Analysis` checks. Validate local results with the released
-`sonar-scan/v1.0.1` evaluator and still verify exact-head checks after
-publishing.
+`SonarCloud Code Analysis` checks. A wrapper bootstrap failure exits `3` with
+no result JSON; stale result files are never evidence. Validate fresh local
+results with the released `sonar-scan/v1.0.1` evaluator and still verify
+exact-head checks after publishing.
 
 ## Nx tasks and cache metrics
 
