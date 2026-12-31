@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import ssl
 import subprocess
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -102,13 +104,45 @@ def scanner_evidence(env: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
+def _require_https_url(url: str, label: str) -> None:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError as error:
+        raise ScannerToolError(f"Invalid scanner download {label}") from error
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ScannerToolError(f"Refusing non-HTTPS scanner download {label}")
+    if parsed.username is not None or parsed.password is not None:
+        raise ScannerToolError(
+            f"Refusing scanner download {label} with embedded credentials"
+        )
+
+
+def _scanner_tls_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _require_https_url(newurl, "redirect target")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _download_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_scanner_tls_context()),
+        _HttpsOnlyRedirectHandler(),
+    )
+
+
 def _default_downloader(url: str, destination: Path) -> None:
-    last_error: Exception | None = None
+    last_error: OSError | None = None
     for attempt in range(1, DOWNLOAD_ATTEMPTS + 1):
         try:
             _download_once(url, destination)
             return
-        except (OSError, ScannerToolError) as error:
+        except OSError as error:
             last_error = error
             if attempt < DOWNLOAD_ATTEMPTS:
                 time.sleep(attempt)
@@ -118,8 +152,11 @@ def _default_downloader(url: str, destination: Path) -> None:
 
 
 def _download_once(url: str, destination: Path) -> None:
+    _require_https_url(url, "initial URL")
     request = urllib.request.Request(url, headers={"User-Agent": "memorywell-ci-cli"})
-    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+    opener = _download_opener()
+    with opener.open(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:
+        _require_https_url(response.geturl(), "final URL")
         written = 0
         with destination.open("wb") as handle:
             while True:
