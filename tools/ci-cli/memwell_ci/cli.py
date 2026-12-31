@@ -21,6 +21,7 @@ from . import (
     scope,
     screenshot_publish,
     sonar,
+    sonar_local,
     sonar_scanner,
     test_only,
     validation,
@@ -36,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     scope.configure_parser(subparsers)
     coverage.configure_parser(subparsers)
     sonar.configure_parser(subparsers)
+    sonar_local.configure_parser(subparsers)
     sonar_scanner.configure_parser(subparsers)
     main_sonar.configure_parser(subparsers)
     test_only.configure_parser(subparsers)
@@ -52,8 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    if raw_args[:1] == ["sonar-local"]:
+        return sonar_local.run_cli(raw_args[1:])
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_args)
     try:
         return int(args.func(args))
     except validation.ValidationError as error:

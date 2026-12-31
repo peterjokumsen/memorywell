@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "contract": "sonar-local-result",
+  "mode": "submit",
+  "status": "unavailable",
+  "exitCode": 3,
+  "advisory": true,
+  "generatedAt": "2026-12-30T12:00:00Z",
+  "candidate": {
+    "commitSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "branch": "feat/152-sonar-local",
+    "clean": true,
+    "baseline": {
+      "branch": "main",
+      "commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  },
+  "project": {
+    "key": "example_project",
+    "organization": "example-org",
+    "hostUrl": "https://sonarcloud.io",
+    "targetBranch": "local-aaaaaaaaaaaa-0123456789abcdef",
+    "namespacePrefix": "local-"
+  },
+  "submission": {
+    "requested": true,
+    "uploadAttempted": true,
+    "authConfigured": true
+  },
+  "scope": {
+    "coverage": "full",
+    "reports": [
+      {
+        "language": "go",
+        "format": "go-coverprofile",
+        "path": "coverage/go/coverage.out",
+        "status": "available",
+        "bytes": 321,
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "language": "python",
+        "format": "cobertura",
+        "path": "coverage/python/coverage.xml",
+        "status": "available",
+        "bytes": 512,
+        "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      {
+        "language": "typescript",
+        "format": "lcov",
+        "path": "coverage/ts/lcov.info",
+        "status": "available",
+        "bytes": 700,
+        "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    ]
+  },
+  "capability": {
+    "plan": "not-evaluated",
+    "projectVisibility": "not-evaluated",
+    "analysisMode": "not-evaluated",
+    "branchAnalysis": "not-evaluated"
+  },
+  "task": {
+    "id": "AY-RACE",
+    "status": "SUCCESS",
+    "analysisId": "analysis-race"
+  },
+  "gate": {
+    "status": "not-evaluated",
+    "rawStatus": "",
+    "conditions": []
+  },
+  "findingsStatus": "not-evaluated",
+  "findingsTotal": 0,
+  "findings": [],
+  "diagnostics": [
+    {
+      "code": "analysis-attribution",
+      "severity": "error",
+      "message": "Findings attribution could not be verified: stale or racing analysis rejected."
+    }
+  ],
+  "limitations": [
+    "Advisory local preflight only: required CI jobs and exact-head SonarCloud checks remain the authoritative merge evidence.",
+    "Isolated branch analysis differs from pull-request analysis and does not establish PR decoration, new-code or coverage parity.",
+    "Coverage is generated for the declared full repository scope; partial or affected-only coverage is never reported as full parity.",
+    "A local analysis never creates projects, changes settings, deletes branches/analyses or changes authentication."
+  ]
+}

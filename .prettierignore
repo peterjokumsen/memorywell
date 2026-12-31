@@ -13,3 +13,4 @@ LICENSE
 **/types.generated.ts
 
 tools/ci-cli/tests/fixtures/dashboard/
+tools/ci-cli/tests/fixtures/sonar-local/released/

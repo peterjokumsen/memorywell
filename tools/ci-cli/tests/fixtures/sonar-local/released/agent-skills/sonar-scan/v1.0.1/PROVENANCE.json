@@ -1,0 +1,8 @@
+{
+  "repository": "peterjokumsen/agent-skills",
+  "release": "sonar-scan/v1.0.1",
+  "tag": "sonar-scan/v1.0.1",
+  "tagCommit": "dda096f097ecce21d5a826ea1538910f313ef8e0",
+  "sourcePath": "skills/sonar-scan/scripts/sonar_result.py",
+  "sha256": "1f7d58cccf163fc15c4e8118faaffb9a96b2ca8fd101c0f69b7c1e3d5281087f"
+}

@@ -361,6 +361,7 @@ jobs:
             tools/shims/teardown
             tools/shims/generate_env
             tools/shims/ci
+            tools/shims/sonar-local
             tools/shims/ci_resolve-scope
             tools/shims/ci_verify-sonar-gate
             tools/shims/ci_release

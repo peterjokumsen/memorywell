@@ -90,7 +90,26 @@ class PythonBackendWorkspaceTests(unittest.TestCase):
             "coverage/tools/ci-cli/coverage.xml",
             properties,
         )
-        self.assertIn("sonar.javascript.lcov.reportPaths=coverage/**/lcov.info", properties)
+        config = json.loads(
+            (ROOT / "sonar-local.json").read_text(encoding="utf-8")
+        )
+        expected_lcov = {
+            report["path"]
+            for command in config["coverage"]["commands"]
+            for report in command["reports"]
+            if report["format"] == "lcov"
+        }
+        lcov_line = next(
+            line
+            for line in properties.splitlines()
+            if line.startswith("sonar.javascript.lcov.reportPaths=")
+        )
+        declared_lcov = set(lcov_line.split("=", 1)[1].split(","))
+        self.assertEqual(declared_lcov, expected_lcov)
+        self.assertNotIn("coverage/**/lcov.info", declared_lcov)
+        self.assertFalse(
+            any("backends/workers" in path for path in declared_lcov)
+        )
         self.assertIn(
             "sonar.go.coverage.reportPaths=coverage/tools/memwell-cli/coverage.out",
             properties,

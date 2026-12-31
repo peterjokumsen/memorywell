@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "hostUrl": "https://sonarcloud.io",
+  "coverage": {
+    "commands": [
+      {
+        "id": "python-backends",
+        "argv": [
+          "pnpm",
+          "exec",
+          "nx",
+          "run-many",
+          "-t",
+          "test:coverage",
+          "-p",
+          "backends-core,backends-bff",
+          "--skip-nx-cache",
+          "--parallel=2"
+        ],
+        "workingDirectory": ".",
+        "reports": [
+          {
+            "path": "coverage/backends/core/coverage.xml",
+            "format": "cobertura",
+            "language": "python"
+          },
+          {
+            "path": "coverage/backends/bff/coverage.xml",
+            "format": "cobertura",
+            "language": "python"
+          }
+        ]
+      },
+      {
+        "id": "ci-cli",
+        "argv": ["pnpm", "exec", "nx", "run", "ci-cli:test:coverage", "--skip-nx-cache"],
+        "workingDirectory": ".",
+        "reports": [
+          {
+            "path": "coverage/tools/ci-cli/coverage.xml",
+            "format": "cobertura",
+            "language": "python"
+          },
+          {
+            "path": "coverage/tools/ci-cli/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          }
+        ]
+      },
+      {
+        "id": "typescript",
+        "argv": [
+          "pnpm",
+          "exec",
+          "nx",
+          "run-many",
+          "-t",
+          "test:coverage",
+          "-p",
+          "ci-dashboard,web-admin,web-admin-invite-claim,web-capture,web-dashboard,web-integrations,web-perf,web-review,web-shell,web-timeline,ts-lib-api-client,ts-lib-domain,web-lib-auth,web-lib-ui,@memorywell/api-plugin,@memorywell/nx-bicep,@memorywell/web-plugin",
+          "--skip-nx-cache",
+          "--parallel=4"
+        ],
+        "workingDirectory": ".",
+        "reports": [
+          {
+            "path": "coverage/apps/ci-dashboard/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-admin/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-admin-invite-claim/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-capture/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-dashboard/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-integrations/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-perf/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-review/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-shell/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/apps/web-timeline/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/libs/ts-lib-api-client/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/libs/ts-lib-domain/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/libs/web-lib-auth/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/libs/web-lib-ui/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/tools/api-plugin/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/tools/nx-bicep/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          },
+          {
+            "path": "coverage/tools/web-plugin/lcov.info",
+            "format": "lcov",
+            "language": "typescript"
+          }
+        ]
+      },
+      {
+        "id": "go",
+        "argv": ["pnpm", "exec", "nx", "run", "memwell-cli:test:coverage", "--skip-nx-cache"],
+        "workingDirectory": ".",
+        "reports": [
+          {
+            "path": "coverage/tools/memwell-cli/coverage.out",
+            "format": "go-coverprofile",
+            "language": "go"
+          }
+        ]
+      }
+    ]
+  },
+  "local": {
+    "targetNamespacePrefix": "local-",
+    "defaultResultPath": "dist/sonar-local/result.json",
+    "toolCacheDir": ".cache/sonar-scanner"
+  }
+}
