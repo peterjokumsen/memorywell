@@ -241,7 +241,7 @@ must resolve the SonarCloud configuration. Existing debt remains tracked by
 
 `./tools/shims/sonar-local` (also `./tools/shims/ci sonar-local`) is a thin
 trusted wrapper around the pinned standalone `sonar-local` CLI from
-[`ci-reporting v0.7.0`](https://github.com/peterjokumsen/ci-reporting/releases/tag/v0.7.0).
+[`ci-reporting v0.8.0`](https://github.com/peterjokumsen/ci-reporting/releases/tag/v0.8.0).
 The shared binary owns scanner download/pin/checksum, tool cache, capability
 checks, isolated candidate snapshot/provenance, target locking, task polling,
 analysis attribution, quality gate evaluation, paginated findings collection
@@ -252,29 +252,29 @@ secretless CI authentication or standalone main analysis.
 
 ### Pinned release, checksums and trusted wrapper
 
-- Published release: `peterjokumsen/ci-reporting` tag `v0.7.0`
-  (`c2014d80f5bc549ba07cd660356cb2de6ef3c029`), non-draft and
+- Published release: `peterjokumsen/ci-reporting` tag `v0.8.0`
+  (`2f0dea4256d90eae568156a9394dca05413c173a`), non-draft and
   non-prerelease. The wrapper pins the exact tag, archive names and digests in
   `tools/ci-cli/memwell_ci/sonar_local.py`; floating tags, `latest`, v2 or
   legacy result parsers are not supported.
-- Platform assets are `sonar-local-v0.7.0-<platform>.tar.gz` with matching
+- Platform assets are `sonar-local-v0.8.0-<platform>.tar.gz` with matching
   `.sha256` files and extracted binary digests:
 
 | Platform      | Asset                                     | Archive SHA-256                                                    | Binary SHA-256                                                     |
 | ------------- | ----------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| linux-amd64   | `sonar-local-v0.7.0-linux-amd64.tar.gz`   | `23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8` | `f79ae335b2e6da643b601d1f9e35c61866408b8224d672d3d52a723168ee205a` |
-| linux-arm64   | `sonar-local-v0.7.0-linux-arm64.tar.gz`   | `97bf9e67d978b6ada3ebefd97ec0fac41b1721fcc6b88a322896fe54341c0d52` | `c49bec244d4afe361683c91b317b0ec3b8191ab21c474961f83f437ea64f1c20` |
-| darwin-amd64  | `sonar-local-v0.7.0-darwin-amd64.tar.gz`  | `c888d1705acfbff2cadd953c701f8190f0a2bd032c8253bc4c315ab9e42a97be` | `75ffa9d7ae11b8215379b7a5f86ded8b12462168e55dc0e2f65a4459c1c56bd0` |
-| darwin-arm64  | `sonar-local-v0.7.0-darwin-arm64.tar.gz`  | `376275ebfdadfa19b8e9d3a63057625afd453a12dad6696b79a7a668d8cc0351` | `89db9c928c2aaf2bd6b495cc24a86fd2ebd7ed352b65c4c4ebdc1ccd6654789e` |
-| windows-amd64 | `sonar-local-v0.7.0-windows-amd64.tar.gz` | `f33942068cc95fe6a45c111246e77afa4e00b631c1b4373ece09c00b6c0d8416` | `f8acd8f7d54a0d091f6b4f55f64078592929be85866d9ed2e0061489e3ffb746` |
+| linux-amd64   | `sonar-local-v0.8.0-linux-amd64.tar.gz`   | `7948b54928885cb61571b55f2a12c096b4c0c67f594a87d6fe093a4c9a7ee13f` | `6fb1553a6dc9e8469beaa599bd08bda69cb5b3831cfc2cc03a964efeeba39919` |
+| linux-arm64   | `sonar-local-v0.8.0-linux-arm64.tar.gz`   | `c0854a350f644fa80c4dd49dfe3210965f38068922790d466191623429028d71` | `4dd5b1d496f1208e3cf5b98cc37d7bf80650465cab39cd2700ec19d40ada5011` |
+| darwin-amd64  | `sonar-local-v0.8.0-darwin-amd64.tar.gz`  | `79d55cd12e7fb8ac4cb6902f3706dd12dd8b03433acbd65803973809314721c8` | `9205adcbbf94b99402afe4a539d7b257a6b7284de0d40bfe6c1194f78d51c9d6` |
+| darwin-arm64  | `sonar-local-v0.8.0-darwin-arm64.tar.gz`  | `587ec9f8b69b381bedc3b9ed34da3015b6bd4cc8f52b1ec69614734991fae62e` | `87e7cab8d77536ced6d6c34b75c2539babe34377b8e7276733351e750be1351c` |
+| windows-amd64 | `sonar-local-v0.8.0-windows-amd64.tar.gz` | `6a95cfa0f8d6c527a242c19aa1087aa99ffd3a0bd21615111220d827a27eb3ad` | `1778d58cda5015c4f3826ac20323920043268fdece52663d6dafdbc34e17d5f3` |
 
 - On first use the wrapper downloads the current platform archive from that
   exact release, verifies its SHA-256, extracts exactly one expected regular
   binary (rejecting traversal, links and extra members), verifies the extracted
-  binary SHA-256 and requires `--version` to print `sonar-local v0.7.0`. Every
+  binary SHA-256 and requires `--version` to print `sonar-local v0.8.0`. Every
   later invocation re-verifies the cached binary digest and version; a
   tampered cache is rejected rather than executed. The cache lives under
-  `${XDG_CACHE_HOME:-~/.cache}/memorywell/sonar-local/v0.7.0/<platform>/`, so
+  `${XDG_CACHE_HOME:-~/.cache}/memorywell/sonar-local/v0.8.0/<platform>/`, so
   developers need no `ci-reporting` checkout or Go compiler. The binary is a
   statically packaged build; no scanner or Sonar API implementation is
   vendored in this repository.

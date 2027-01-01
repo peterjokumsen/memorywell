@@ -30,8 +30,8 @@ class SonarLocalDocumentationTests(unittest.TestCase):
         required_terms = (
             "./tools/shims/sonar-local",
             "ci sonar-local",
-            "ci-reporting v0.7.0",
-            "sonar-local v0.7.0",
+            "ci-reporting v0.8.0",
+            "sonar-local v0.8.0",
             "no `ci-reporting` checkout or go compiler",
             "sha-256",
             "sha256sums",
@@ -128,7 +128,7 @@ class SonarLocalDocumentationTests(unittest.TestCase):
             "./tools/shims/sonar-local",
             "docs/SONAR.md#local-developer-preflight-sonar-local",
             "ci-reporting",
-            "sonar-local v0.7.0",
+            "sonar-local v0.8.0",
             "checksums",
             "read-only offline preflight",
             "sonar-local-result",
@@ -185,7 +185,7 @@ class SonarLocalDocumentationTests(unittest.TestCase):
         for term in (
             "## Local advisory preflight contract",
             "./tools/shims/sonar-local",
-            "ci-reporting v0.7.0",
+            "ci-reporting v0.8.0",
             "sonar-local-result",
             "never becomes a CI producer report",
             "ci-report-sonar",

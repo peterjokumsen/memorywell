@@ -114,7 +114,7 @@ in report artifacts.
 
 ## Local advisory preflight contract
 
-`./tools/shims/sonar-local` wraps the pinned shared `ci-reporting v0.7.0`
+`./tools/shims/sonar-local` wraps the pinned shared `ci-reporting v0.8.0`
 `sonar-local` binary and emits the separate canonical `sonar-local-result` v1
 contract (`schemaVersion: 1`; statuses and exit codes are documented in
 [`docs/SONAR.md`](SONAR.md#local-developer-preflight-sonar-local)). It is developer

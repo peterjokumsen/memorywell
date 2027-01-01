@@ -162,7 +162,7 @@ without its conversation history.
 ## Local Sonar Preflight
 
 - `./tools/shims/sonar-local` (also `./tools/shims/ci sonar-local`) is a thin
-  wrapper around the pinned standalone `ci-reporting` `sonar-local v0.7.0`
+  wrapper around the pinned standalone `ci-reporting` `sonar-local v0.8.0`
   binary documented in
   [`docs/SONAR.md`](docs/SONAR.md#local-developer-preflight-sonar-local). The
   wrapper verifies pinned release archive/binary checksums and exact
