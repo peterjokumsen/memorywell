@@ -352,7 +352,7 @@ func missingPermissionsError(opts Options, missing []string, operation string) e
 	return fmt.Errorf("Microsoft Graph token lacks required permissions for %s: %s. %s.", operation, strings.Join(missing, ", "), action)
 }
 
-func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (*application, error) {
+func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, requiredRoles []graphAppRole) (*application, error) {
 	explicitID := strings.TrimSpace(opts.lookup("ENTRA_OPERATOR_CLIENT_ID"))
 	if explicitID == "" {
 		explicitID = strings.TrimSpace(state.lookupString("operatorClientId"))
@@ -382,7 +382,7 @@ func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Opt
 		return nil, fmt.Errorf("multiple identity operator applications named %q exist; refusing duplicate selection", name)
 	}
 	if len(matches) == 1 {
-		allowUntagged := legacyOperatorAdoptionVerified(&matches[0], opts, state)
+		allowUntagged := legacyOperatorAdoptionVerified(&matches[0], opts, state, requiredRoles)
 		if err := validateApplicationOwnership(&matches[0], opts, appRoleOperator, allowUntagged,
 			"untagged identity operator application discovered by display name is not verified MemoryWell ownership; set ENTRA_OPERATOR_CLIENT_ID with verified credentials or remove the unrelated application"); err != nil {
 			return nil, err
@@ -411,7 +411,7 @@ func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Opt
 	return created, nil
 }
 
-func legacyOperatorAdoptionVerified(app *application, opts Options, state *identityState) bool {
+func legacyOperatorAdoptionVerified(app *application, opts Options, state *identityState, requiredRoles []graphAppRole) bool {
 	if app == nil {
 		return false
 	}
@@ -437,7 +437,7 @@ func legacyOperatorAdoptionVerified(app *application, opts Options, state *ident
 	if hasManagedOperatorCredential(app) {
 		return true
 	}
-	return operatorRequiredAccessShapeMatches(app, opts)
+	return operatorRequiredAccessShapeMatches(app, requiredRoles)
 }
 
 func parseOperatorCertificateFile(path string) (*x509.Certificate, *rsa.PrivateKey, error) {
@@ -448,21 +448,45 @@ func parseOperatorCertificateFile(path string) (*x509.Certificate, *rsa.PrivateK
 	return parseOperatorCertificate(raw)
 }
 
-func operatorRequiredAccessShapeMatches(app *application, opts Options) bool {
-	wanted := len(requiredOperatorAppRoleValues(opts))
+func operatorRequiredAccessShapeMatches(app *application, requiredRoles []graphAppRole) bool {
+	wanted := map[string]bool{}
+	for _, role := range requiredRoles {
+		id := strings.ToLower(strings.TrimSpace(role.ID))
+		if id == "" {
+			return false
+		}
+		wanted[id] = true
+	}
+	if len(wanted) == 0 {
+		return false
+	}
+	found := map[string]bool{}
+	matchedGraphResource := false
 	for _, entry := range app.RequiredResourceAccess {
 		if !strings.EqualFold(strings.TrimSpace(entry.ResourceAppID), graphAppID) {
 			continue
 		}
-		roles := 0
+		matchedGraphResource = true
 		for _, access := range entry.ResourceAccess {
-			if strings.EqualFold(strings.TrimSpace(access.Type), "Role") && strings.TrimSpace(access.ID) != "" {
-				roles++
+			if !strings.EqualFold(strings.TrimSpace(access.Type), "Role") {
+				return false
 			}
+			id := strings.ToLower(strings.TrimSpace(access.ID))
+			if id == "" || found[id] {
+				return false
+			}
+			found[id] = true
 		}
-		return roles == wanted && wanted > 0
 	}
-	return false
+	if !matchedGraphResource || len(found) != len(wanted) {
+		return false
+	}
+	for id := range wanted {
+		if !found[id] {
+			return false
+		}
+	}
+	return true
 }
 
 func (o Options) logLegacyOperatorAdoption(app *application, adopted bool) {
@@ -473,15 +497,15 @@ func (o Options) logLegacyOperatorAdoption(app *application, adopted bool) {
 }
 
 func ensureOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (operatorCredentials, map[string]any, error) {
-	app, err := locateOperatorApplication(ctx, graph, opts, state)
-	if err != nil {
-		return operatorCredentials{}, nil, err
-	}
 	graphSP, roles, err := loadGraphAppRoles(ctx, graph)
 	if err != nil {
 		return operatorCredentials{}, nil, err
 	}
 	roleIDs, err := resolveOperatorRoleIDs(roles, requiredOperatorAppRoleValues(opts))
+	if err != nil {
+		return operatorCredentials{}, nil, err
+	}
+	app, err := locateOperatorApplication(ctx, graph, opts, state, roleIDs)
 	if err != nil {
 		return operatorCredentials{}, nil, err
 	}
@@ -639,6 +663,7 @@ func hasManagedOperatorCredential(app *application) bool {
 func sanitizeCredentialForPatch(credential keyCredential) keyCredential {
 	return keyCredential{
 		DisplayName:         credential.DisplayName,
+		KeyID:               credential.KeyID,
 		Type:                credential.Type,
 		Usage:               credential.Usage,
 		Key:                 credential.Key,
@@ -1035,10 +1060,12 @@ func isCertificatePropagationFailure(body []byte) bool {
 }
 
 func signOperatorAssertion(certificate *x509.Certificate, key *rsa.PrivateKey, clientID, audience string, now time.Time) (string, error) {
+	thumbprintSHA256 := sha256.Sum256(certificate.Raw)
 	header, err := json.Marshal(map[string]any{
-		"alg": "PS256",
-		"typ": "JWT",
-		"x5t": base64.RawURLEncoding.EncodeToString(certificateThumbprint(certificate)),
+		"alg":      "PS256",
+		"typ":      "JWT",
+		"x5t":      base64.RawURLEncoding.EncodeToString(certificateThumbprint(certificate)),
+		"x5t#S256": base64.RawURLEncoding.EncodeToString(thumbprintSHA256[:]),
 	})
 	if err != nil {
 		return "", err

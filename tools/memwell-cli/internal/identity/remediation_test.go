@@ -204,7 +204,7 @@ func TestOperatorCertificatePreservesOwnerCredentialsAndRotatesExplicitly(t *tes
 		t.Fatalf("keyCredentials = %#v, want preserved owner + managed operator credential", credentials)
 	}
 	owner := credentials[0].(map[string]any)
-	if owner["displayName"] != "owner-existing-credential" || owner["key"] != "b3duZXItY2VydGlmaWNhdGU=" {
+	if owner["displayName"] != "owner-existing-credential" || owner["key"] != "b3duZXItY2VydGlmaWNhdGU=" || owner["keyId"] != "owner-key-id" {
 		t.Fatalf("owner credential modified: %#v", owner)
 	}
 	firstManaged := credentials[1].(map[string]any)
@@ -745,6 +745,55 @@ func TestLegacyUntaggedMemoryWellSpaRequiresVerifiedAPIBindingForAdoption(t *tes
 			t.Fatalf("unrelated SPA adoption mutated %d times", h.entra.mutationCount())
 		}
 	})
+}
+
+func TestLegacyUntaggedOperatorAdoptionRejectsWrongRequiredRoleShape(t *testing.T) {
+	h := newHarness(t)
+	h.env["ENTRA_TENANT_DOMAIN"] = "memorywelldev"
+	apiClientID, _ := h.existingDevAPIApp()
+	h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+	h.entra.addGraphServicePrincipal()
+	opts := h.options(CommandBootstrap, func(o *Options) {
+		o.Authorize = true
+		o.AdminConsent = true
+		o.WebOrigin = "https://web.example/"
+		o.Sleep = func(time.Duration) {}
+	})
+	h.az.tokenScopes = []string{
+		"Application.ReadWrite.All",
+		"AppRoleAssignment.ReadWrite.All",
+		"DelegatedPermissionGrant.ReadWrite.All",
+		"EventListener.ReadWrite.All",
+	}
+	wanted := requiredOperatorAppRoleValues(opts)
+	wrongAccess := make([]any, 0, len(wanted))
+	for i := range wanted {
+		wrongAccess = append(wrongAccess, map[string]any{
+			"id":   "unrelated-role-" + string(rune('a'+i)),
+			"type": "Role",
+		})
+	}
+	operatorApp := h.entra.addApp(map[string]any{
+		"displayName":    "memorywell-dev-operator",
+		"appId":          "unrelated-operator-client",
+		"signInAudience": defaultAudience,
+		"requiredResourceAccess": []any{map[string]any{
+			"resourceAppId":  graphAppID,
+			"resourceAccess": wrongAccess,
+		}},
+	})
+	if code := Run(context.Background(), opts); code != 1 {
+		t.Fatalf("code = %d, want 1\n%s", code, h.out.String())
+	}
+	if !strings.Contains(h.out.String(), "untagged identity operator application") {
+		t.Fatalf("output = %s", h.out.String())
+	}
+	if h.entra.mutationCount() != 0 {
+		t.Fatalf("unrelated operator adoption mutated %d times", h.entra.mutationCount())
+	}
+	if tags := operatorApp["tags"]; tags != nil {
+		t.Fatalf("unrelated operator app tags changed: %#v", tags)
+	}
 }
 
 func TestLegacyUntaggedOperatorAdoptionRequiresVerifiedProvenance(t *testing.T) {

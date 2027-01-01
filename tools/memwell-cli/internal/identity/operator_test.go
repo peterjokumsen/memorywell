@@ -2,6 +2,9 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -268,7 +271,64 @@ func TestOperatorCertificateRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("signOperatorAssertion: %v", err)
 	}
-	if pieces := strings.Split(assertion, "."); len(pieces) != 3 {
+	pieces := strings.Split(assertion, ".")
+	if len(pieces) != 3 {
 		t.Fatalf("assertion parts = %d", len(pieces))
+	}
+	rawHeader, err := base64.RawURLEncoding.DecodeString(pieces[0])
+	if err != nil {
+		t.Fatalf("decode assertion header: %v", err)
+	}
+	var header map[string]string
+	if err := json.Unmarshal(rawHeader, &header); err != nil {
+		t.Fatalf("unmarshal assertion header: %v", err)
+	}
+	if header["alg"] != "PS256" || header["typ"] != "JWT" {
+		t.Fatalf("assertion header = %#v", header)
+	}
+	if header["x5t"] != base64.RawURLEncoding.EncodeToString(certificateThumbprint(parsed)) {
+		t.Fatalf("x5t header = %q, want SHA-1 thumbprint", header["x5t"])
+	}
+	sha256Thumbprint := sha256.Sum256(parsed.Raw)
+	if header["x5t#S256"] != base64.RawURLEncoding.EncodeToString(sha256Thumbprint[:]) {
+		t.Fatalf("x5t#S256 header = %q, want SHA-256 thumbprint", header["x5t#S256"])
+	}
+}
+
+func TestOperatorRequiredAccessShapeMatchesRequiresExactRoleIDs(t *testing.T) {
+	required := []graphAppRole{{ID: "role-1"}, {ID: "role-2"}}
+	build := func(access ...resourceAccess) *application {
+		return &application{RequiredResourceAccess: []requiredResourceAccess{{
+			ResourceAppID:  graphAppID,
+			ResourceAccess: access,
+		}}}
+	}
+	role := func(id string) resourceAccess { return resourceAccess{ID: id, Type: "Role"} }
+	cases := []struct {
+		name string
+		app  *application
+		want bool
+	}{
+		{"exact role IDs match", build(role("role-1"), role("role-2")), true},
+		{"missing role", build(role("role-1")), false},
+		{"wrong role", build(role("role-1"), role("unrelated")), false},
+		{"extra role", build(role("role-1"), role("role-2"), role("role-3")), false},
+		{"duplicate role", build(role("role-1"), role("role-1"), role("role-2")), false},
+		{"non-role access", build(resourceAccess{ID: "role-1", Type: "Scope"}, role("role-2")), false},
+		{"non-Graph resource ignored", &application{RequiredResourceAccess: []requiredResourceAccess{
+			{ResourceAppID: "other-resource", ResourceAccess: []resourceAccess{{ID: "scope", Type: "Scope"}}},
+			{ResourceAppID: graphAppID, ResourceAccess: []resourceAccess{role("role-1"), role("role-2")}},
+		}}, true},
+		{"no Graph resource", &application{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := operatorRequiredAccessShapeMatches(tc.app, required); got != tc.want {
+				t.Fatalf("operatorRequiredAccessShapeMatches() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if operatorRequiredAccessShapeMatches(build(role("role-1")), nil) {
+		t.Fatal("empty required roles must not match")
 	}
 }
