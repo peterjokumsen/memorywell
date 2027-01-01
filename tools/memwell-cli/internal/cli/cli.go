@@ -692,7 +692,10 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 	skipPreflight := fs.Bool("skip-preflight", false, "skip prerequisite checks")
 	initialOwnerProvider := fs.String("initial-owner-provider", "", "identity provider for initial-owner bootstrap (e.g. aad)")
 	initialOwnerUserID := fs.String("initial-owner-user-id", "", "verified SWA userId for initial-owner bootstrap")
-	reconcileIdentity := fs.Bool("reconcile-identity", false, "explicitly reconcile Entra SPA redirect/logout URLs after SWA provisioning")
+	bootstrapIdentity := fs.Bool("bootstrap-identity", false, "explicitly authorize idempotent Entra External ID bootstrap before provisioning (requires --admin-consent and --reconcile-identity for web publish)")
+	adminConsent := fs.Bool("admin-consent", false, "explicitly authorize the administrator consent grant during identity bootstrap")
+	reconcileIdentity := fs.Bool("reconcile-identity", false, "explicitly reconcile Entra SPA redirect/logout URLs and CORS/runtime settings before publish")
+	rotateOperatorCertificate := fs.Bool("rotate-operator-certificate", false, "explicitly rotate the MemoryWell identity operator certificate during bootstrap without altering unrelated credentials")
 	yes := fs.Bool("yes", false, skipConfirmationUsage)
 	fs.BoolVar(yes, "y", false, skipConfirmationUsage)
 	fs.BoolVar(yes, nonInteractiveFlag, false, skipConfirmationUsage)
@@ -729,39 +732,58 @@ func provisionCommand(ctx context.Context, rc *RunContext, args []string) int {
 		Checker: groupChecker{opts: checkOpts},
 	}
 	return provision.Run(ctx, provision.Options{
-		Config:             rc.Config,
-		Log:                rc.Logger,
-		Az:                 rc.Az,
-		Sub:                sub,
-		Publisher:          publishAdapter{opts: publishOpts},
-		Validator:          validateAdapter{opts: validateOpts},
-		Stdin:              rc.Stdin,
-		Yes:                rc.Yes,
-		Action:             *action,
-		BicepOnly:          *bicepOnly,
-		DeploymentMode:     *deploymentMode,
-		Only:               *only,
-		IgnoreCache:        *ignoreCache,
-		SkipVerify:         *skipVerify,
-		SkipPreflight:      *skipPreflight,
-		ClearCache:         *clearCache,
-		OwnerProvider:      *initialOwnerProvider,
-		OwnerUserID:        *initialOwnerUserID,
-		ReconcileIdentity:  *reconcileIdentity,
-		OwnerRunner:        newOwnerProvisionRunner(rc),
-		IdentityReconciler: newIdentityReconcileRunner(rc),
+		Config:                    rc.Config,
+		Log:                       rc.Logger,
+		Az:                        rc.Az,
+		Sub:                       sub,
+		Publisher:                 publishAdapter{opts: publishOpts},
+		Validator:                 validateAdapter{opts: validateOpts},
+		Stdin:                     rc.Stdin,
+		Yes:                       rc.Yes,
+		Action:                    *action,
+		BicepOnly:                 *bicepOnly,
+		DeploymentMode:            *deploymentMode,
+		Only:                      *only,
+		IgnoreCache:               *ignoreCache,
+		SkipVerify:                *skipVerify,
+		SkipPreflight:             *skipPreflight,
+		ClearCache:                *clearCache,
+		OwnerProvider:             *initialOwnerProvider,
+		OwnerUserID:               *initialOwnerUserID,
+		BootstrapIdentity:         *bootstrapIdentity,
+		AdminConsent:              *adminConsent,
+		ReconcileIdentity:         *reconcileIdentity,
+		RotateOperatorCertificate: *rotateOperatorCertificate,
+		OwnerRunner:               newOwnerProvisionRunner(rc),
+		IdentityBootstrapper:      newIdentityBootstrapRunner(rc),
+		IdentityReconciler:        newIdentityReconcileRunner(rc),
 	}, target)
 }
 
-func newIdentityReconcileRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, string) int {
-	return func(ctx context.Context, cfg config.Config, logger *log.Logger, webOrigin string) int {
+func newIdentityBootstrapRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, provision.IdentityAction) int {
+	return func(ctx context.Context, cfg config.Config, logger *log.Logger, action provision.IdentityAction) int {
+		return identity.Run(ctx, identity.Options{
+			Config:                    cfg,
+			Log:                       logger,
+			Az:                        rc.Az,
+			Command:                   identity.CommandBootstrap,
+			Authorize:                 true,
+			AdminConsent:              action.AdminConsent,
+			WebOrigin:                 strings.TrimSpace(action.WebOrigin),
+			RotateOperatorCertificate: action.RotateOperatorCertificate,
+		})
+	}
+}
+
+func newIdentityReconcileRunner(rc *RunContext) func(context.Context, config.Config, *log.Logger, provision.IdentityAction) int {
+	return func(ctx context.Context, cfg config.Config, logger *log.Logger, action provision.IdentityAction) int {
 		return identity.Run(ctx, identity.Options{
 			Config:    cfg,
 			Log:       logger,
 			Az:        rc.Az,
 			Command:   identity.CommandReconcile,
 			Authorize: true,
-			WebOrigin: strings.TrimSpace(webOrigin),
+			WebOrigin: strings.TrimSpace(action.WebOrigin),
 		})
 	}
 }
@@ -786,10 +808,11 @@ func identityCommand(ctx context.Context, rc *RunContext, args []string) int {
 	webOrigin := fs.String("web-origin", "", "HTTPS Static Web App origin for SPA redirect/logout reconciliation")
 	outputs := fs.String("outputs", "", "alternate outputs file")
 	jsonOut := fs.Bool("json", false, "emit machine-readable status JSON")
-	const authorizeAliasUsage = "alias for --authorize"
-	yes := fs.Bool("yes", false, authorizeAliasUsage)
-	fs.BoolVar(yes, "y", false, authorizeAliasUsage)
-	fs.BoolVar(yes, nonInteractiveFlag, false, authorizeAliasUsage)
+	rotateOperatorCertificate := fs.Bool("rotate-operator-certificate", false, "explicitly rotate the MemoryWell identity operator certificate without altering unrelated credentials")
+	const nonAuthorizingUsage = "accepted for compatibility; does not authorize identity mutations"
+	yes := fs.Bool("yes", false, nonAuthorizingUsage)
+	fs.BoolVar(yes, "y", false, nonAuthorizingUsage)
+	fs.BoolVar(yes, nonInteractiveFlag, false, nonAuthorizingUsage)
 	positional, code := parseInterspersed(fs, args[1:])
 	if code >= 0 {
 		return code
@@ -806,16 +829,17 @@ func identityCommand(ctx context.Context, rc *RunContext, args []string) int {
 		defer rc.Logger.SetDryRun(true)
 	}
 	return identity.Run(ctx, identity.Options{
-		Config:       rc.Config,
-		Log:          rc.Logger,
-		Az:           rc.Az,
-		OutputsPath:  *outputs,
-		Command:      subcommand,
-		DryRun:       dryRunRequested,
-		Authorize:    *authorize || *yes || rc.Yes,
-		AdminConsent: *adminConsent,
-		WebOrigin:    *webOrigin,
-		JSON:         *jsonOut,
+		Config:                    rc.Config,
+		Log:                       rc.Logger,
+		Az:                        rc.Az,
+		OutputsPath:               *outputs,
+		Command:                   subcommand,
+		DryRun:                    dryRunRequested,
+		Authorize:                 *authorize,
+		AdminConsent:              *adminConsent,
+		WebOrigin:                 *webOrigin,
+		JSON:                      *jsonOut,
+		RotateOperatorCertificate: *rotateOperatorCertificate,
 	})
 }
 

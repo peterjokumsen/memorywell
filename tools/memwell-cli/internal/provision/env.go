@@ -11,6 +11,7 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/az"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/cache"
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/config"
+	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/publish"
 )
 
 const (
@@ -206,8 +207,13 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 		swaSku = defaultSWASku
 	}
 	inputs = append(inputs, "swaSku="+swaSku)
+	inputs = append(inputs, "functions.webAppUrl="+outputs.GetString("functions.webAppUrl"))
+	corsValue := strings.TrimSpace(o.lookup("CORS_ALLOWED_ORIGINS"))
+	if corsOrigins, corsErr := o.desiredCORSOrigins(outputs, ""); corsErr == nil {
+		corsValue = strings.Join(corsOrigins, ",")
+	}
+	inputs = append(inputs, "CORS_ALLOWED_ORIGINS="+corsValue)
 	for _, name := range []string{
-		"CORS_ALLOWED_ORIGINS",
 		"ENTRA_EXTERNAL_ID_ISSUER",
 		"ENTRA_API_CLIENT_ID",
 		"ENTRA_TENANT_ID",
@@ -221,6 +227,35 @@ func (o *Options) functionsFingerprint(outputs *config.Outputs) string {
 		inputs = append(inputs, name+"="+o.lookupSetting(outputs, name))
 	}
 	return o.infraFingerprint(inputs...)
+}
+
+const webIdentityPrerequisiteGuidance = "Run ./tools/shims/memwell provision all --action create --bootstrap-identity --admin-consent --reconcile-identity --yes (or ./tools/shims/memwell identity bootstrap --authorize --admin-consent), then retry provisioning; you can also set ENTRA_EXTERNAL_ID_ISSUER, ENTRA_API_CLIENT_ID and ENTRA_SPA_CLIENT_ID explicitly."
+
+// webPublishRequested reports whether this create run will publish the web
+// shell, which requires generated OIDC runtime configuration.
+func (o *Options) webPublishRequested() bool {
+	return o.Action == "create" && !o.BicepOnly && o.DeploymentMode == "all" &&
+		(o.Only == "" || o.Only == "functions")
+}
+
+// validateWebPublishPrerequisites fails before any Azure mutation when a run
+// that publishes web cannot generate the required browser runtime config.
+func (o *Options) validateWebPublishPrerequisites() error {
+	if !o.webPublishRequested() {
+		return nil
+	}
+	return publish.ValidateWebRuntimeAuth(o.Lookup, o.loadOutputs())
+}
+
+func (o *Options) reportWebPublishPrerequisiteFailure(err error) {
+	o.Log.Error(err.Error())
+	o.Log.Error(webIdentityPrerequisiteGuidance)
+	o.setUnattachedFailureWithNextStep(
+		"Provisioning environment",
+		1,
+		"missing Entra External ID web configuration: "+err.Error(),
+		webIdentityPrerequisiteGuidance,
+	)
 }
 
 // ProvisionFoundation deploys the environment foundation.
@@ -503,9 +538,15 @@ func ProvisionFunctions(ctx context.Context, opts Options) int {
 		}
 	}
 	if opts.Action == "create" && !opts.BicepOnly {
+		if rc := opts.reconcileRuntimeAfterInfrastructure(ctx); rc != 0 {
+			return rc
+		}
 		if rc := opts.publishFunctionsArtifacts(ctx); rc != 0 {
 			return rc
 		}
+	}
+	if opts.Action == "create" {
+		opts.recordSuccess("env:functions", opts.functionsFingerprint(opts.loadOutputs()))
 	}
 	detail := ""
 	if opts.Action == actionWhatIf {
@@ -595,6 +636,11 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 		opts.Log.Error(err.Error())
 		return 1
 	}
+	corsOrigins, err := opts.explicitCORSOrigins()
+	if err != nil {
+		opts.Log.Error("Invalid CORS configuration: " + err.Error())
+		return 1
+	}
 	rc := opts.withDeploymentProgress(phaseFunctions, opDeploy, func() int {
 		return opts.Sub.Run(ctx, cfg.RGName, depName, opts.deploymentArgs(depName, "functions.bicep",
 			"swaSku="+swaSku,
@@ -605,7 +651,7 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 			"identityId="+outputs.GetString(outputFoundationIdentityID),
 			"identityClientId="+outputs.GetString(outputFoundationIdentityClientID),
 			"appInsightsConnectionString="+outputs.GetString(outputFoundationAppInsightsConnectionString),
-			"corsAllowedOrigins="+opts.lookup("CORS_ALLOWED_ORIGINS"),
+			"corsAllowedOrigins="+strings.Join(corsOrigins, ","),
 			"bffFunctionsSubnetId="+opts.networkOutput(outputs, paramBffFunctionsSubnetID),
 			"entraIssuer="+opts.lookupSetting(outputs, "ENTRA_EXTERNAL_ID_ISSUER"),
 			"entraApiClientId="+opts.lookupSetting(outputs, "ENTRA_API_CLIENT_ID"),
@@ -637,9 +683,6 @@ func provisionFunctionsWork(ctx context.Context, opts Options, outputs *config.O
 	}
 	opts.succeedOperation(phaseFunctions, "", opSaveOutputs, "")
 	opts.Log.Detail("Functions provisioned.")
-	if opts.Action == "create" {
-		opts.recordSuccess("env:functions", fingerprint)
-	}
 	return 0
 }
 

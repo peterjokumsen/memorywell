@@ -265,6 +265,8 @@ const (
 	opValidateResources  = "validate-resources"
 	opPublishBFF         = "publish-bff"
 	opPublishWeb         = "publish-web"
+	opReconcileRuntime   = "reconcile-runtime"
+	opReconcileIdentity  = "reconcile-identity"
 	opBootstrapOwner     = "bootstrap-owner"
 )
 

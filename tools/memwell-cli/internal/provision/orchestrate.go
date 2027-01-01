@@ -8,6 +8,11 @@ import (
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/log"
 )
 
+const (
+	configValidationFailedReason = "configuration validation failed"
+	provisionAllCommand          = "provision-all"
+)
+
 type envSubstep struct {
 	name              string
 	action            string
@@ -57,27 +62,79 @@ func phaseIDForSubstep(name string) string {
 	}
 }
 
+// prepareIdentityAndConfig validates identity prerequisites and, only when
+// explicitly requested, runs the authorized bootstrap phase before any Azure
+// mutation. It runs exactly once per invocation even for provision all.
+func prepareIdentityAndConfig(ctx context.Context, opts *Options) int {
+	if opts.state != nil && opts.state.prepared {
+		return 0
+	}
+	if opts.BootstrapIdentity {
+		if opts.IdentityBootstrapper == nil {
+			opts.Log.Error("identity bootstrap requested but no bootstrapper is configured")
+			opts.setUnattachedFailureWithNextStep("Identity bootstrap", 1, "identity bootstrapper is not configured", "configure identity bootstrap or remove --bootstrap-identity.")
+			return 1
+		}
+		opts.Log.Step("Bootstrapping Entra External ID identity...")
+		rc := opts.IdentityBootstrapper(ctx, opts.Config, opts.Log, IdentityAction{
+			WebOrigin:                 strings.TrimSpace(opts.lookup("MEMORYWELL_WEB_ORIGIN")),
+			AdminConsent:              opts.AdminConsent,
+			RotateOperatorCertificate: opts.RotateOperatorCertificate,
+		})
+		if rc != 0 {
+			opts.Log.Error("Entra External ID identity bootstrap failed")
+			opts.setUnattachedFailureWithNextStep("Identity bootstrap", rc, "identity bootstrap failed", "fix the identity bootstrap failure shown above, then retry provisioning.")
+			return rc
+		}
+		opts.Log.Success("Entra External ID identity bootstrap completed; reloading verified identity outputs.")
+	}
+	if err := opts.validateWebPublishPrerequisites(); err != nil {
+		opts.reportWebPublishPrerequisiteFailure(err)
+		return 1
+	}
+	if opts.ReconcileIdentity && opts.webPublishRequested() && opts.Action == "create" &&
+		!opts.BicepOnly && !opts.Log.DryRun() && opts.IdentityReconciler == nil {
+		opts.Log.Error("identity reconciliation requested but no reconciler is configured")
+		opts.setUnattachedFailureWithNextStep("Identity reconciliation", 1, "identity reconciler is not configured", "configure identity reconciliation or remove --reconcile-identity.")
+		return 1
+	}
+	if opts.state != nil {
+		opts.state.prepared = true
+	}
+	return 0
+}
+
 // ProvisionEnv deploys the environment resource group in logical phases.
 func ProvisionEnv(ctx context.Context, opts Options) int {
 	opts.setDefaults()
 	opts.Log.InitCommandLog("provision-env")
 	if rc := validateDeploymentNames(opts); rc != 0 {
-		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
+		opts.setUnattachedFailure("Provisioning environment", rc, configValidationFailedReason)
 		return rc
 	}
 	if rc := validateEnvArgs(opts); rc != 0 {
-		opts.setUnattachedFailure("Provisioning environment", rc, "configuration validation failed")
+		opts.setUnattachedFailure("Provisioning environment", rc, configValidationFailedReason)
 		return rc
 	}
 	ownsView := opts.view == nil
 	if ownsView {
 		opts.ensureView(ctx, "env")
 	}
-	opts.runAzAccountSet(ctx)
-	rc := provisionEnvironmentPhases(ctx, opts)
-	if rc == 0 {
-		rc = opts.reconcileIdentityAfterProvision(ctx)
+	if rc := prepareIdentityAndConfig(ctx, &opts); rc != 0 {
+		if ownsView {
+			opts.finishView(rc)
+		}
+		return rc
 	}
+	rc := runEnvironmentProvision(ctx, opts)
+	if ownsView {
+		opts.finishView(rc)
+	}
+	return rc
+}
+
+func runEnvironmentProvision(ctx context.Context, opts Options) int {
+	rc := provisionEnvironmentPhases(ctx, opts)
 	if rc == 0 {
 		rc = validateProvisionedResources(ctx, opts)
 	}
@@ -86,9 +143,6 @@ func ProvisionEnv(ctx context.Context, opts Options) int {
 	}
 	if rc == 0 {
 		opts.Log.Detail("Provisioning complete. Outputs: " + opts.Config.OutputsPath())
-	}
-	if ownsView {
-		opts.finishView(rc)
 	}
 	return rc
 }
@@ -113,30 +167,6 @@ func provisionEnvironmentPhases(ctx context.Context, opts Options) int {
 	return 0
 }
 
-// reconcileIdentityAfterProvision explicitly opts in to reconciling SPA
-// redirect/logout URLs after SWA outputs are available. Routine provisioning
-// remains free of privileged Microsoft Graph mutations unless this owner flag
-// is set.
-func (o *Options) reconcileIdentityAfterProvision(ctx context.Context) int {
-	if !o.ReconcileIdentity || o.Action != "create" || o.BicepOnly || o.Log.DryRun() {
-		return 0
-	}
-	if o.IdentityReconciler == nil {
-		o.Log.Error("identity reconciliation requested but no reconciler is configured")
-		return 1
-	}
-	outputs := o.loadOutputs()
-	webOrigin := strings.TrimSpace(outputs.GetString("functions.webAppUrl"))
-	o.Log.Step("Reconciling Entra External ID SPA redirect/logout URLs...")
-	rc := o.IdentityReconciler(ctx, o.Config, o.Log, webOrigin)
-	if rc != 0 {
-		o.Log.Error("Entra External ID SPA redirect/logout reconciliation failed")
-		return rc
-	}
-	o.Log.Success("Entra External ID SPA redirect/logout URLs reconciled.")
-	return 0
-}
-
 func validateProvisionedResources(ctx context.Context, opts Options) int {
 	if !validationEnabled(opts) {
 		return 0
@@ -154,6 +184,16 @@ func validateProvisionedResources(ctx context.Context, opts Options) int {
 }
 
 func validateEnvArgs(opts Options) int {
+	if rc := validateEnvDeploymentArgs(opts); rc != 0 {
+		return rc
+	}
+	if rc := validateEnvOwnerArgs(opts); rc != 0 {
+		return rc
+	}
+	return validateEnvIdentityArgs(opts)
+}
+
+func validateEnvDeploymentArgs(opts Options) int {
 	if opts.Action != "create" && opts.Action != "what-if" {
 		opts.Log.Error("Invalid --action: " + opts.Action + " (expected create or what-if)")
 		return 1
@@ -170,6 +210,10 @@ func validateEnvArgs(opts Options) int {
 		opts.Log.Error("Invalid --only: " + opts.Only + " (expected one of foundation, databases, functions)")
 		return 1
 	}
+	return 0
+}
+
+func validateEnvOwnerArgs(opts Options) int {
 	provider := strings.TrimSpace(opts.OwnerProvider)
 	userID := strings.TrimSpace(opts.OwnerUserID)
 	if (provider == "") != (userID == "") {
@@ -181,6 +225,39 @@ func validateEnvArgs(opts Options) int {
 		return 1
 	}
 	return 0
+}
+
+func validateEnvIdentityArgs(opts Options) int {
+	if opts.AdminConsent && !opts.BootstrapIdentity {
+		opts.Log.Error("--admin-consent requires --bootstrap-identity; administrator consent is never implied by --yes.")
+		return 1
+	}
+	if opts.RotateOperatorCertificate && !opts.BootstrapIdentity {
+		opts.Log.Error("--rotate-operator-certificate requires --bootstrap-identity.")
+		return 1
+	}
+	if !opts.BootstrapIdentity {
+		return 0
+	}
+	if !opts.AdminConsent {
+		opts.Log.Error("administrator consent is a privileged change; pass --admin-consent explicitly together with --bootstrap-identity")
+		return 1
+	}
+	if !fullCreateProvisioning(opts) {
+		opts.Log.Error("identity bootstrap requires a full create provisioning run (--action create without --dry-run, --bicep-only, --only or partial --deployment-mode).")
+		return 1
+	}
+	if opts.webPublishRequested() && !opts.ReconcileIdentity {
+		opts.Log.Error("identity bootstrap during provisioning requires --reconcile-identity so the discovered SWA origin is reconciled before publish.")
+		return 1
+	}
+	return 0
+}
+
+func fullCreateProvisioning(opts Options) bool {
+	return opts.Action == "create" && !opts.BicepOnly &&
+		(opts.Log == nil || !opts.Log.DryRun()) &&
+		opts.DeploymentMode == "all" && opts.Only == ""
 }
 
 // ProvisionOwner records the operator-authorized initial-owner bootstrap in
@@ -232,6 +309,10 @@ func ownerSkipReason(opts Options) string {
 }
 
 func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
+	o.setUnattachedFailureWithNextStep(phase, rc, reason, "fix the configuration error shown above, then retry the failed stage.")
+}
+
+func (o *Options) setUnattachedFailureWithNextStep(phase string, rc int, reason, nextStep string) {
 	if o.view == nil {
 		reportFailure(*o, rc, nil, "provision-env")
 		return
@@ -241,7 +322,7 @@ func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
 			PhaseTitle: phase,
 			Reason:     reason,
 			ExitCode:   rc,
-			NextStep:   "fix the configuration error shown above, then retry the failed stage.",
+			NextStep:   nextStep,
 		})
 	}
 }
@@ -249,43 +330,52 @@ func (o *Options) setUnattachedFailure(phase string, rc int, reason string) {
 // ProvisionAll provisions shared resources first, then the environment.
 func ProvisionAll(ctx context.Context, opts Options) int {
 	opts.setDefaults()
-	opts.Log.InitCommandLog("provision-all")
-	if rc := validateDeploymentNames(opts); rc != 0 {
-		reportFailure(opts, rc, nil, "provision-all")
+	opts.Log.InitCommandLog(provisionAllCommand)
+	if rc := validateProvisionAllArgs(opts); rc != 0 {
+		reportFailure(opts, rc, nil, provisionAllCommand)
 		return rc
 	}
 	ownsView := opts.view == nil
 	if ownsView {
 		opts.ensureView(ctx, "all")
 	}
-
+	if rc := prepareIdentityAndConfig(ctx, &opts); rc != 0 {
+		return finishProvisionAllFailure(opts, rc, ownsView, "Shared deployment was not started because identity preparation or web prerequisites failed.")
+	}
 	rc := ProvisionShared(ctx, opts)
 	if rc != 0 {
 		opts.failPhase(phaseShared, rc, "shared deployment failed")
-		if opts.view != nil {
-			opts.view.AddFailureContext("Shared deployment failed; aborting before environment deployment.")
-		}
-		if ownsView {
-			opts.finishView(rc)
-		}
-		return rc
+		return finishProvisionAllFailure(opts, rc, ownsView, "Shared deployment failed; aborting before environment deployment.")
 	}
-
-	rc = ProvisionEnv(ctx, opts)
+	rc = runEnvironmentProvision(ctx, opts)
 	if rc != 0 {
-		if opts.view != nil {
-			opts.view.AddFailureContext("Environment deployment failed; remaining phases were not run.")
-		}
-		if ownsView {
-			opts.finishView(rc)
-		}
-		return rc
+		return finishProvisionAllFailure(opts, rc, ownsView, "Environment deployment failed; remaining phases were not run.")
 	}
 	opts.Log.Detail("All deployments completed successfully.")
 	if ownsView {
 		opts.finishView(0)
 	}
 	return 0
+}
+
+func validateProvisionAllArgs(opts Options) int {
+	if rc := validateDeploymentNames(opts); rc != 0 {
+		return rc
+	}
+	return validateEnvArgs(opts)
+}
+
+func finishProvisionAllFailure(opts Options, rc int, ownsView bool, context string) int {
+	if opts.view != nil && rc > 0 && !opts.view.HasFailure() {
+		opts.setUnattachedFailure("Identity preparation", rc, configValidationFailedReason)
+	}
+	if opts.view != nil {
+		opts.view.AddFailureContext(context)
+	}
+	if ownsView {
+		opts.finishView(rc)
+	}
+	return rc
 }
 
 // reportFailure emits the legacy Provisioning failure summary. Structured View

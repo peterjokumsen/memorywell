@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -29,29 +30,37 @@ type mutationRecord struct {
 }
 
 type fakeEntra struct {
-	mu           sync.Mutex
-	tenant       string
-	domain       string
-	apps         map[string]map[string]any
-	sps          map[string]map[string]any
-	grants       map[string]map[string]any
-	flows        map[string]map[string]any
-	providers    []map[string]any
-	mutations    []mutationRecord
-	nextID       int
-	forbid       func(method, path string) bool
-	discoveryURL string
+	mu                  sync.Mutex
+	tenant              string
+	domain              string
+	apps                map[string]map[string]any
+	sps                 map[string]map[string]any
+	grants              map[string]map[string]any
+	flows               map[string]map[string]any
+	roleAssignments     map[string]map[string]any
+	providers           []map[string]any
+	mutations           []mutationRecord
+	nextID              int
+	forbid              func(method, path string) bool
+	discoveryURL        string
+	tokenRequests       int
+	tokenFailures       int
+	spFailures          int
+	grantFailures       int
+	lastTokenForm       url.Values
+	operatorTokenScopes []string
 }
 
 func newFakeEntra() *fakeEntra {
 	tenant := testTenant
 	return &fakeEntra{
-		tenant: tenant,
-		domain: "memorywelldev",
-		apps:   map[string]map[string]any{},
-		sps:    map[string]map[string]any{},
-		grants: map[string]map[string]any{},
-		flows:  map[string]map[string]any{},
+		tenant:          tenant,
+		domain:          "memorywelldev",
+		apps:            map[string]map[string]any{},
+		sps:             map[string]map[string]any{},
+		grants:          map[string]map[string]any{},
+		flows:           map[string]map[string]any{},
+		roleAssignments: map[string]map[string]any{},
 		providers: []map[string]any{
 			{"@odata.type": "#microsoft.graph.builtInIdentityProvider", "id": "EmailOtpSignup-OAUTH", "displayName": "Email One Time Passcode", "identityProviderType": "EmailOTP"},
 		},
@@ -109,6 +118,35 @@ func (f *fakeEntra) addGrant(grant map[string]any) map[string]any {
 	}
 	f.grants[grant["id"].(string)] = deepCopyMap(grant)
 	return grant
+}
+
+func (f *fakeEntra) addGraphServicePrincipal() map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	roles := make([]any, 0, len(defaultGraphScopes))
+	for i, value := range defaultGraphScopes {
+		roles = append(roles, map[string]any{
+			"id":          fmt.Sprintf("graph-role-%02d", i+1),
+			"value":       value,
+			"displayName": value,
+		})
+	}
+	sp := map[string]any{
+		"id": "graph-sp-object", "appId": "00000003-0000-0000-c000-000000000000",
+		"displayName": "Microsoft Graph", "appRoles": roles,
+	}
+	f.sps[sp["id"].(string)] = sp
+	return deepCopyMap(sp)
+}
+
+func (f *fakeEntra) roleAssignmentsList() []map[string]any {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]map[string]any, 0, len(f.roleAssignments))
+	for _, assignment := range f.roleAssignments {
+		out = append(out, deepCopyMap(assignment))
+	}
+	return out
 }
 
 func (f *fakeEntra) addFlow(flow map[string]any) map[string]any {
@@ -198,6 +236,27 @@ func (f *fakeEntra) Do(req *http.Request) (*http.Response, error) {
 	defer f.mu.Unlock()
 	path := req.URL.Path
 	query := req.URL.Query()
+	if req.URL.Host == "login.microsoftonline.com" && strings.HasSuffix(path, "/oauth2/v2.0/token") {
+		raw, _ := io.ReadAll(req.Body)
+		f.lastTokenForm, _ = url.ParseQuery(string(raw))
+		f.tokenRequests++
+		if f.tokenFailures > 0 {
+			f.tokenFailures--
+			return jsonResponse(http.StatusUnauthorized, map[string]any{
+				"error":             "invalid_client",
+				"error_description": "AADSTS700027: The certificate with identifier used to sign the client assertion is not registered on application.",
+			}), nil
+		}
+		scopes := f.operatorTokenScopes
+		if scopes == nil {
+			scopes = defaultGraphScopes
+		}
+		return jsonResponse(http.StatusOK, map[string]any{
+			"access_token": fakeJWTWithScopes(f.tenant, scopes),
+			"token_type":   "Bearer",
+			"expires_in":   3600,
+		}), nil
+	}
 	if req.URL.Host == "graph.microsoft.com" {
 		path = strings.TrimPrefix(path, "/v1.0")
 	}
@@ -238,6 +297,21 @@ func (f *fakeEntra) Do(req *http.Request) (*http.Response, error) {
 		id := strings.TrimPrefix(path, "/identity/authenticationEventsFlows/")
 		f.mergeFlow(id, body)
 		return emptyResponse(http.StatusNoContent), nil
+	case strings.Contains(path, "/onAttributeCollection/microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp/attributes/$ref") && req.Method == http.MethodPost:
+		prefix := "/identity/authenticationEventsFlows/"
+		flowID := strings.TrimSuffix(strings.TrimPrefix(path, prefix), "/microsoft.graph.externalUsersSelfServiceSignUpEventsFlow/onAttributeCollection/microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp/attributes/$ref")
+		odataID, _ := body["@odata.id"].(string)
+		attributeID := odataID[strings.LastIndex(odataID, "/")+1:]
+		f.addFlowAttribute(flowID, attributeID)
+		return emptyResponse(http.StatusNoContent), nil
+	case strings.Contains(path, "/onAttributeCollection/microsoft.graph.onAttributeCollectionExternalUsersSelfServiceSignUp/attributes/") && strings.HasSuffix(path, "/$ref") && req.Method == http.MethodDelete:
+		prefix := "/identity/authenticationEventsFlows/"
+		rest := strings.TrimPrefix(path, prefix)
+		flowID := rest[:strings.Index(rest, "/microsoft.graph.externalUsersSelfServiceSignUpEventsFlow/")]
+		attrPart := rest[strings.Index(rest, "/attributes/")+len("/attributes/"):]
+		attributeID := strings.TrimSuffix(attrPart, "/$ref")
+		f.removeFlowAttribute(flowID, attributeID)
+		return emptyResponse(http.StatusNoContent), nil
 	case path == "/applications" && req.Method == http.MethodGet:
 		return f.appsResponse(query.Get("$filter")), nil
 	case path == "/applications" && req.Method == http.MethodPost:
@@ -260,11 +334,46 @@ func (f *fakeEntra) Do(req *http.Request) (*http.Response, error) {
 		return emptyResponse(http.StatusNoContent), nil
 	case path == "/servicePrincipals" && req.Method == http.MethodGet:
 		return f.servicePrincipalsResponse(query.Get("$filter")), nil
+	case path == "/servicePrincipals" && req.Method == http.MethodPost && f.spFailures > 0:
+		f.spFailures--
+		appID, _ := body["appId"].(string)
+		return jsonResponse(http.StatusBadRequest, map[string]any{
+			"error": map[string]any{
+				"code":    "Request_BadRequest",
+				"message": "The appId '" + appID + "' of the service principal does not reference a valid application object.",
+			},
+		}), nil
 	case path == "/servicePrincipals" && req.Method == http.MethodPost:
 		appID, _ := body["appId"].(string)
 		sp := map[string]any{"id": f.newID("sp-object"), "appId": appID, "displayName": "app", "servicePrincipalType": "Application"}
 		f.sps[sp["id"].(string)] = sp
 		return jsonResponse(http.StatusCreated, sp), nil
+	case strings.HasPrefix(path, "/servicePrincipals/") && strings.HasSuffix(path, "/appRoleAssignments") && req.Method == http.MethodGet:
+		principalID := strings.TrimSuffix(strings.TrimPrefix(path, "/servicePrincipals/"), "/appRoleAssignments")
+		value := []any{}
+		for _, assignment := range f.roleAssignments {
+			if assignment["principalId"] == principalID {
+				value = append(value, deepCopyMap(assignment))
+			}
+		}
+		return jsonResponse(http.StatusOK, map[string]any{"value": value}), nil
+	case strings.HasPrefix(path, "/servicePrincipals/") && strings.HasSuffix(path, "/appRoleAssignments") && req.Method == http.MethodPost:
+		principalID := strings.TrimSuffix(strings.TrimPrefix(path, "/servicePrincipals/"), "/appRoleAssignments")
+		created := deepCopyMap(body)
+		created["id"] = f.newID("app-role-assignment")
+		if created["principalId"] == nil || created["principalId"] == "" {
+			created["principalId"] = principalID
+		}
+		f.roleAssignments[created["id"].(string)] = created
+		return jsonResponse(http.StatusCreated, created), nil
+	case path == "/oauth2PermissionGrants" && req.Method == http.MethodGet && query.Get("$filter") != "" && f.grantFailures > 0:
+		f.grantFailures--
+		return jsonResponse(http.StatusNotFound, map[string]any{
+			"error": map[string]any{
+				"code":    "Request_ResourceNotFound",
+				"message": "Resource '' does not exist or one of its queried reference-property objects are not present.",
+			},
+		}), nil
 	case path == "/oauth2PermissionGrants" && req.Method == http.MethodGet:
 		return f.grantsResponse(query.Get("$filter")), nil
 	case path == "/oauth2PermissionGrants" && req.Method == http.MethodPost:
@@ -299,6 +408,79 @@ func (f *fakeEntra) mergeFlow(id string, body map[string]any) {
 		return
 	}
 	deepMergeMap(flow, body)
+}
+
+func (f *fakeEntra) addFlowAttribute(flowID, attributeID string) {
+	flow, ok := f.flows[flowID]
+	if !ok {
+		return
+	}
+	collection, _ := flow["onAttributeCollection"].(map[string]any)
+	if collection == nil {
+		collection = map[string]any{}
+		flow["onAttributeCollection"] = collection
+	}
+	attributes, _ := collection["attributes"].([]any)
+	for _, raw := range attributes {
+		if attr, ok := raw.(map[string]any); ok && attr["id"] == attributeID {
+			return
+		}
+	}
+	collection["attributes"] = append(attributes, map[string]any{
+		"id": attributeID, "displayName": attributeID, "userFlowAttributeType": "builtIn", "dataType": "string",
+	})
+	page, _ := collection["attributeCollectionPage"].(map[string]any)
+	views, _ := page["views"].([]any)
+	if len(views) == 0 {
+		views = []any{map[string]any{"inputs": []any{}}}
+	}
+	view, _ := views[0].(map[string]any)
+	if view == nil {
+		view = map[string]any{"inputs": []any{}}
+		views[0] = view
+	}
+	inputs, _ := view["inputs"].([]any)
+	inputs = append(inputs, map[string]any{"attribute": attributeID, "label": attributeID, "inputType": "text"})
+	view["inputs"] = inputs
+	page["views"] = views
+	collection["attributeCollectionPage"] = page
+}
+
+func (f *fakeEntra) removeFlowAttribute(flowID, attributeID string) {
+	flow, ok := f.flows[flowID]
+	if !ok {
+		return
+	}
+	collection, _ := flow["onAttributeCollection"].(map[string]any)
+	if collection == nil {
+		return
+	}
+	if attributes, ok := collection["attributes"].([]any); ok {
+		kept := make([]any, 0, len(attributes))
+		for _, raw := range attributes {
+			if attr, ok := raw.(map[string]any); ok && attr["id"] == attributeID {
+				continue
+			}
+			kept = append(kept, raw)
+		}
+		collection["attributes"] = kept
+	}
+	page, _ := collection["attributeCollectionPage"].(map[string]any)
+	views, _ := page["views"].([]any)
+	if len(views) > 0 {
+		if view, ok := views[0].(map[string]any); ok {
+			if inputs, ok := view["inputs"].([]any); ok {
+				kept := make([]any, 0, len(inputs))
+				for _, raw := range inputs {
+					if input, ok := raw.(map[string]any); ok && input["attribute"] == attributeID {
+						continue
+					}
+					kept = append(kept, raw)
+				}
+				view["inputs"] = kept
+			}
+		}
+	}
 }
 
 func (f *fakeEntra) appsResponse(filter string) *http.Response {
@@ -408,27 +590,65 @@ func deepMergeMap(dst, src map[string]any) {
 }
 
 type fakeAz struct {
-	tokenTenant string
+	tokenTenant         string
+	tokenScopes         []string
+	failSubscriptionSet bool
+	commands            []az.Command
 	az.Result
 }
 
-func (f *fakeAz) Run(_ context.Context, _ az.Command) az.Result { return az.Result{} }
+func (f *fakeAz) Run(_ context.Context, cmd az.Command) az.Result {
+	f.commands = append(f.commands, cmd)
+	return az.Result{}
+}
 
 func (f *fakeAz) Capture(_ context.Context, cmd az.Command, _ bool) az.Result {
+	f.commands = append(f.commands, cmd)
 	joined := strings.Join(cmd.Args, " ")
 	if strings.Contains(joined, "account get-access-token") {
 		tenant := f.tokenTenant
 		if tenant == "" {
 			tenant = testTenant
 		}
-		return az.Result{Stdout: fmt.Sprintf(`{"accessToken":%q,"tenant":%q}`, fakeJWT(tenant), tenant)}
+		scopes := f.tokenScopes
+		if scopes == nil {
+			scopes = defaultGraphScopes
+		}
+		return az.Result{Stdout: fmt.Sprintf(`{"accessToken":%q,"tenant":%q}`, fakeJWTWithScopes(tenant, scopes), tenant)}
+	}
+	if strings.Contains(joined, "account set --subscription") && f.failSubscriptionSet {
+		return az.Result{ExitCode: 1, Stderr: "subscription not found"}
 	}
 	return az.Result{}
 }
 
+func (f *fakeAz) commandStrings() []string {
+	result := make([]string, 0, len(f.commands))
+	for _, cmd := range f.commands {
+		result = append(result, strings.Join(append([]string{cmd.Name}, cmd.Args...), " "))
+	}
+	return result
+}
+
+var defaultGraphScopes = []string{
+	"Application.ReadWrite.All",
+	"AppRoleAssignment.ReadWrite.All",
+	"DelegatedPermissionGrant.ReadWrite.All",
+	"EventListener.ReadWrite.All",
+	"IdentityProvider.Read.All",
+	"Organization.Read.All",
+}
+
 func fakeJWT(tenant string) string {
+	return fakeJWTWithScopes(tenant, defaultGraphScopes)
+}
+
+func fakeJWTWithScopes(tenant string, scopes []string) string {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
-	payload, _ := json.Marshal(map[string]any{"tid": tenant, "aud": "https://graph.microsoft.com/", "sub": "user"})
+	payload, _ := json.Marshal(map[string]any{
+		"tid": tenant, "aud": "https://graph.microsoft.com/", "sub": "user",
+		"scp": strings.Join(scopes, " "),
+	})
 	return header + "." + base64.RawURLEncoding.EncodeToString(payload) + ".signature"
 }
 
@@ -493,6 +713,73 @@ func (h *testHarness) existingDevAPIApp() (apiClientID string, apiSPID string) {
 	sp := h.entra.addServicePrincipal(apiClientID)
 	apiSPID = sp["id"].(string)
 	return apiClientID, apiSPID
+}
+
+func TestBootstrapSetsSubscriptionFromConfigBeforeGraphToken(t *testing.T) {
+	h := newHarness(t)
+	apiClientID, _ := h.existingDevAPIApp()
+	h.env["ENTRA_API_CLIENT_ID"] = apiClientID
+	opts := h.options(CommandBootstrap, func(o *Options) {
+		o.Authorize = true
+		o.AdminConsent = true
+		o.WebOrigin = "https://web-memwell-dev.azurestaticapps.net/"
+	})
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("bootstrap code = %d\n%s", code, h.out.String())
+	}
+	commands := h.az.commandStrings()
+	setIndex, tokenIndex := -1, -1
+	for i, command := range commands {
+		if command == "az account set --subscription sub-1" {
+			setIndex = i
+		}
+		if strings.Contains(command, "account get-access-token") && tokenIndex < 0 {
+			tokenIndex = i
+		}
+	}
+	if setIndex < 0 {
+		t.Fatalf("bootstrap did not set subscription: %v", commands)
+	}
+	if tokenIndex < 0 || setIndex > tokenIndex {
+		t.Fatalf("subscription was not set before Graph token request: %v", commands)
+	}
+
+	h.az.commands = nil
+	opts.DryRun = true
+	if code := Run(context.Background(), opts); code != 0 {
+		t.Fatalf("dry-run code = %d\n%s", code, h.out.String())
+	}
+	for _, command := range h.az.commandStrings() {
+		if strings.Contains(command, "account set") {
+			t.Fatalf("dry-run set active subscription: %v", h.az.commandStrings())
+		}
+	}
+}
+
+func TestBootstrapWarnsWhenSubscriptionSetFails(t *testing.T) {
+	h := newHarness(t)
+	h.az.failSubscriptionSet = true
+	setActiveSubscription(context.Background(), h.options(CommandBootstrap, nil))
+	if !strings.Contains(h.out.String(), "Could not set active Azure subscription sub-1") {
+		t.Fatalf("warning missing: %s", h.out.String())
+	}
+}
+
+func TestStatusDoesNotCallAzureCLI(t *testing.T) {
+	h := newHarness(t)
+	outputs := &config.Outputs{Identity: map[string]any{
+		"environment": "dev", "baseName": "memwell", "subscriptionId": "sub-1",
+		"tenantId": testTenant, "spaClientId": "spa-id",
+	}}
+	if err := outputs.Save(h.cfg.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	if code := Run(context.Background(), h.options(CommandStatus, nil)); code != 0 {
+		t.Fatalf("status code = %d\n%s", code, h.out.String())
+	}
+	if len(h.az.commands) != 0 {
+		t.Fatalf("status called Azure CLI: %v", h.az.commandStrings())
+	}
 }
 
 func TestBootstrapConfiguresAndIsIdempotent(t *testing.T) {
@@ -642,7 +929,8 @@ func TestBootstrapConfiguresAndIsIdempotent(t *testing.T) {
 
 func TestBootstrapDryRunAndAuthorizationGates(t *testing.T) {
 	h := newHarness(t)
-	_, _ = h.existingDevAPIApp()
+	apiClientID, _ := h.existingDevAPIApp()
+	h.env["ENTRA_API_CLIENT_ID"] = apiClientID
 
 	if code := Run(context.Background(), h.options(CommandBootstrap, nil)); code != 1 {
 		t.Fatalf("unauthorized bootstrap code = %d, want 1", code)
@@ -689,7 +977,8 @@ func TestBootstrapDryRunAndAuthorizationGates(t *testing.T) {
 
 func TestBootstrapPermissionFailureFailsSafely(t *testing.T) {
 	h := newHarness(t)
-	_, _ = h.existingDevAPIApp()
+	apiClientID, _ := h.existingDevAPIApp()
+	h.env["ENTRA_API_CLIENT_ID"] = apiClientID
 	h.entra.forbid = func(method, path string) bool { return path == "/identity/identityProviders" }
 	opts := h.options(CommandBootstrap, func(o *Options) {
 		o.Authorize = true
@@ -710,7 +999,8 @@ func TestBootstrapPermissionFailureFailsSafely(t *testing.T) {
 
 	t.Run("late read permission failure still performs no mutations", func(t *testing.T) {
 		h := newHarness(t)
-		_, _ = h.existingDevAPIApp()
+		apiClientID, _ := h.existingDevAPIApp()
+		h.env["ENTRA_API_CLIENT_ID"] = apiClientID
 		h.entra.forbid = func(method, path string) bool {
 			return method == http.MethodGet && path == "/oauth2PermissionGrants"
 		}
@@ -865,7 +1155,11 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 		"appId":          spaClientID,
 		"displayName":    "memorywell-dev-spa",
 		"signInAudience": "AzureADMyOrg",
-		"spa":            map[string]any{"redirectUris": []any{oldSWA, "https://custom.example/"}},
+		"tags": []any{
+			"memorywell:managed", "memorywell:role=spa", "memorywell:environment=dev",
+			"memorywell:baseName=memwell", "memorywell:subscriptionId=sub-1",
+		},
+		"spa": map[string]any{"redirectUris": []any{oldSWA, "https://custom.example/"}},
 		"web": map[string]any{
 			"logoutUrl": "https://old-swarm-123.azurestaticapps.net/",
 			"implicitGrantSettings": map[string]any{
@@ -889,7 +1183,7 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 		"id":                         flowID,
 		"displayName":                "memorywell-memwell-dev-email-otp",
 		"description":                "drifted",
-		"conditions":                 map[string]any{"applications": map[string]any{"includeApplications": []any{map[string]any{"appId": "wrong-app"}}}},
+		"conditions":                 map[string]any{"applications": map[string]any{"includeApplications": []any{map[string]any{"appId": spaClientID}}}},
 		"onInteractiveAuthFlowStart": map[string]any{"isSignUpAllowed": false},
 		"onAuthenticationMethodLoadStart": map[string]any{"identityProviders": []any{
 			map[string]any{"id": "EmailPassword-OAUTH"},
@@ -934,7 +1228,7 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 
 	repairedSPA := h.entra.appByClientID(spaClientID)
 	redirects := repairedSPA["spa"].(map[string]any)["redirectUris"].([]any)
-	wantRedirects := []string{"https://custom.example/", "https://new-swarm-456.azurestaticapps.net/"}
+	wantRedirects := []string{oldSWA, "https://custom.example/", "https://new-swarm-456.azurestaticapps.net/"}
 	if len(redirects) != len(wantRedirects) {
 		t.Fatalf("SPA redirects = %#v, want %v", redirects, wantRedirects)
 	}
@@ -944,8 +1238,8 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 		}
 	}
 	web := repairedSPA["web"].(map[string]any)
-	if web["logoutUrl"] != "https://new-swarm-456.azurestaticapps.net/" {
-		t.Fatalf("logout = %#v", web["logoutUrl"])
+	if web["logoutUrl"] != oldSWA {
+		t.Fatalf("untracked logout URL should be preserved on first adoption: %#v", web["logoutUrl"])
 	}
 	implicit := web["implicitGrantSettings"].(map[string]any)
 	if implicit["enableAccessTokenIssuance"] != false || implicit["enableIdTokenIssuance"] != false {
@@ -975,7 +1269,7 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 		t.Fatalf("flow provider not repaired: %#v", providers)
 	}
 
-	// Reconcile after SWA host changes again: old managed URL is removed, custom preserved.
+	// Reconcile after SWA host changes again: tracked managed URL is removed, custom/untracked preserved.
 	h.entra.resetMutations()
 	reconcile := h.options(CommandReconcile, func(o *Options) {
 		o.Authorize = true
@@ -986,12 +1280,13 @@ func TestBootstrapRepairsConfigurationDriftAndReconcilesURLs(t *testing.T) {
 	}
 	finalSPA := h.entra.appByClientID(spaClientID)
 	finalRedirects := finalSPA["spa"].(map[string]any)["redirectUris"].([]any)
-	if len(finalRedirects) != 2 || finalRedirects[0] != "https://custom.example/" ||
-		finalRedirects[1] != "https://final-swarm-789.azurestaticapps.net/" {
+	if len(finalRedirects) != 3 || finalRedirects[0] != oldSWA ||
+		finalRedirects[1] != "https://custom.example/" ||
+		finalRedirects[2] != "https://final-swarm-789.azurestaticapps.net/" {
 		t.Fatalf("final SPA redirects = %#v", finalRedirects)
 	}
-	if finalSPA["web"].(map[string]any)["logoutUrl"] != "https://final-swarm-789.azurestaticapps.net/" {
-		t.Fatalf("final logout = %#v", finalSPA["web"])
+	if finalSPA["web"].(map[string]any)["logoutUrl"] != oldSWA {
+		t.Fatalf("untracked owner logout should be preserved: %#v", finalSPA["web"])
 	}
 	for _, mutation := range h.entra.mutations {
 		if strings.Contains(mutation.Path, "oauth2PermissionGrants") ||

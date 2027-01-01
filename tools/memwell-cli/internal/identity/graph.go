@@ -51,11 +51,16 @@ type tokenResponse struct {
 // graphClient is a minimal Microsoft Graph client authenticated with an Azure
 // CLI token for the explicit target tenant. No client secrets are stored.
 type graphClient struct {
-	HTTP   HTTPDoer
-	Token  string
-	Tenant string
-	DryRun bool
-	Log    *log.Logger
+	HTTP      HTTPDoer
+	Token     string
+	Tenant    string
+	DryRun    bool
+	Log       *log.Logger
+	mutations int
+}
+
+func (g *graphClient) mutationCount() int {
+	return g.mutations
 }
 
 type graphError struct {
@@ -204,6 +209,9 @@ func (g *graphClient) request(ctx context.Context, method, path string, body, ou
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return parseGraphError(method, path, response.StatusCode, raw)
 	}
+	if method != http.MethodGet {
+		g.mutations++
+	}
 	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
 			return fmt.Errorf("decode Microsoft Graph response for %s %s: %w", method, path, err)
@@ -240,6 +248,10 @@ func (g *graphClient) post(ctx context.Context, path string, body, out any) erro
 
 func (g *graphClient) patch(ctx context.Context, path string, body any) error {
 	return g.request(ctx, http.MethodPatch, path, body, nil)
+}
+
+func (g *graphClient) delete(ctx context.Context, path string) error {
+	return g.request(ctx, http.MethodDelete, path, nil, nil)
 }
 
 func (g *graphClient) list(ctx context.Context, path string, out any, itemType string) ([]json.RawMessage, error) {

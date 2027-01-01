@@ -10,7 +10,7 @@ shared by provisioning and publishing.
 
 | Command                                                              | Purpose                                                                                                                            |
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `memwell provision [all\|shared\|env]`                               | Deploy shared and/or environment infrastructure. `all` provisions shared resources and then the environment hierarchy.             |
+| `memwell provision [all\|shared\|env]`                               | Provision shared/infrastructure, identity (explicit), runtime settings, publish and validate in one deterministic invocation.      |
 | `memwell identity bootstrap\|reconcile\|status`                      | Idempotently configure Entra External ID via Microsoft Graph, reconcile SWA redirect/logout URLs, or inspect local identity state. |
 | `memwell publish [all\|bff\|web]`                                    | Publish the single BFF API and web artifacts (`functions` is retired).                                                             |
 | `memwell validate [bicep\|...]`                                      | Validate templates and probes.                                                                                                     |
@@ -19,16 +19,77 @@ shared by provisioning and publishing.
 | `memwell owner bootstrap\|status\|repair`                            | Manage the explicit initial-owner bootstrap record and guarded recovery.                                                           |
 | `memwell cost`, `seed`, `verify-seed`, `generate-env`, `clear-cache` | Operational helpers with their existing flags and cache semantics.                                                                 |
 
+Commands load `.env` from the repository root and expose its entries to
+runtime configuration lookups (for example `ENTRA_*`, `MEMWELL_*`,
+`CORS_ALLOWED_ORIGINS` and `INTEGRATION_ALLOWED_*`); values already present in
+the process environment take precedence.
+
 Common flags include `--dry-run`, `--yes`/`-y`/`--non-interactive`/`--ci`,
 `--verbose`, and `--help`. Provision adds `--action create|what-if`,
 `--deployment-mode`, `--only`, `--bicep-only`, `--ignore-cache` (aliases
 `--no-cache`, `--skip-cache`, `--force`), `--skip-verify`,
 `--skip-preflight`, `--initial-owner-provider`, `--initial-owner-user-id`,
-`--reconcile-identity` (explicit opt-in to reconcile Entra SPA redirect/logout
-URLs after SWA provisioning), and `--clear-cache`. Publish adds `--outputs`,
-`--ignore-cache`, and `--clear-cache`. Identity adds `--dry-run`, `--authorize`
-(alias `--yes`/`-y`/`--non-interactive`), `--admin-consent`, `--web-origin`,
+`--bootstrap-identity` (explicitly authorize idempotent identity bootstrap;
+requires `--admin-consent` and, for web publishing, `--reconcile-identity`),
+`--admin-consent` (separate administrator-consent authorization),
+`--reconcile-identity` (explicitly reconcile Entra redirect/logout URLs before
+publish; CORS/runtime settings are always reconciled from verified outputs),
+`--rotate-operator-certificate` (explicit operator certificate rotation during
+bootstrap), and `--clear-cache`. Publish adds `--outputs`, `--ignore-cache`,
+and `--clear-cache`. Identity adds `--dry-run`, `--authorize` (required
+explicitly; `--yes`/`--ci`/non-interactive never authorize identity
+mutations), `--admin-consent`, `--rotate-operator-certificate`, `--web-origin`,
 `--outputs`, and `--json` for status.
+
+## Single-invocation provisioning
+
+A fresh environment is fully provisioned through one authorized CLI invocation
+without manual steps between phases or a second full run:
+
+```sh
+./tools/shims/memwell provision all --action create \
+  --bootstrap-identity --admin-consent --reconcile-identity --yes
+```
+
+After a disposable dev teardown, reprovision the same persistent identity in
+one invocation using the verified identity outputs that survived teardown:
+
+```sh
+./tools/shims/memwell provision all --action create \
+  --reconcile-identity --yes
+```
+
+`provision all` and `provision env` share one orchestration and execute in this
+order:
+
+1. Validate configuration, environment, authorization and persisted identity
+   provenance/subscription/tenant boundaries before any mutation.
+2. Bootstrap or reuse the persistent Entra External ID identity (`--bootstrap-identity`
+   requires explicit `--admin-consent`; existing tenant and approved credentials
+   are prerequisites and no tenant/billing resource is created implicitly).
+3. Provision shared and environment infrastructure (foundation, databases,
+   functions/BFF/SWA) without publishing yet.
+4. Discover authoritative SWA and BFF endpoints from verified deployment
+   outputs (never guessed hostnames), reconcile backend CORS/runtime settings
+   through targeted app-setting updates, and—when `--reconcile-identity` is
+   explicit—reconcile SPA redirect/logout URLs and identity outputs before
+   publishing. Exact managed SWA origins are tracked; obsolete managed origins
+   are removed while explicitly approved origins and owner URLs are preserved,
+   never wildcarded.
+5. Reload refreshed identity/runtime outputs, publish BFF and web artifacts
+   with the reconciled runtime configuration, optionally bootstrap the initial
+   owner (`--initial-owner-provider` + `--initial-owner-user-id`), then validate
+   deployed resources.
+
+If infrastructure or publish work is cached, cached outputs are refreshed and
+runtime reconciliation still runs before publish; failures stop the run before
+publishing and report partial state without recording stale reconciled
+configuration. `--bootstrap-identity`/`--admin-consent`/`--reconcile-identity`
+are explicit operation authorizations and are never inferred from `--yes`,
+`--ci` or non-interactive mode. Partial (`--only`/`--deployment-mode`),
+`--bicep-only`, `--dry-run` and `--action what-if` runs perform no identity
+Graph mutations; bootstrap is rejected in read-only/partial modes and routine
+provisioning never calls Microsoft Graph unless `--reconcile-identity` is set.
 
 ## Entra External ID provisioning
 
@@ -42,25 +103,62 @@ secrets) and mocked-response tests in CI:
   creates the API registration with delegated scopes and v2 access tokens,
   ensures service principals, creates/reuses the public SPA registration
   (authorization code + PKCE, implicit grant disabled, `access_as_user`
-  delegated permission), reconciles the `AllPrincipals` administrator consent
-  grant, verifies the `EmailOTP` provider and creates/reuses the email-only
-  user flow, then saves non-secret `identity.*` configuration into the
-  provenance-checked environment outputs. Supplied/recorded client IDs are
-  preserved; missing configured app IDs and duplicate names fail closed instead
-  of creating replacements.
-- `identity reconcile` (requires `--authorize` unless `--dry-run`) reads the
-  current SWA origin from `--web-origin`, `MEMORYWELL_WEB_ORIGIN`, or
-  provisioning outputs, updates only SPA redirect/logout URLs, removes obsolete
-  MemoryWell-managed URLs (`*.azurestaticapps.net` and previously tracked URLs)
-  and preserves owner-managed custom URLs. `provision env --reconcile-identity`
-  invokes this explicitly after SWA provisioning; routine provisioning never
+  delegated permission), verifies the `AllPrincipals` administrator consent
+  grant, verifies the `EmailOTP` provider and creates/reconciles the email-only
+  user flow using supported v1.0 attribute add/remove and settings/page PATCH
+  operations, then saves non-secret `identity.*` configuration into the
+  provenance-checked environment outputs. API/SPA/operator applications carry
+  verified environment/subscription/base/role ownership tags; untagged
+  display-name matches, ambiguous/unrelated apps, API/SPA ID equality and
+  recorded service-principal conflicts fail closed before writes. Deliberate
+  adoption of the owner's existing API registration is allowed only when its
+  explicit ID and identifier URI/display name verify; a legacy untagged
+  environment-scoped SPA is adopted only when verified bound to the intended
+  API registration via `requiredResourceAccess`, then tagged; a legacy
+  untagged operator app is adopted only with verified local/registered
+  credential or recorded/role-access provenance, then tagged; new/changed apps
+  are tagged for safe partial-failure retry without duplicates.
+- When the Azure CLI token lacks the required delegated Graph permissions but
+  has app-management scopes (`Application.ReadWrite.All` and
+  `AppRoleAssignment.ReadWrite.All`), an authorized bootstrap creates/reuses a
+  dedicated `<env>` operator app registration with Microsoft Graph application
+  permissions, generates a local certificate stored beside outputs with mode
+  `0600`, and uses an app-only token. Repeated runs reuse the recorded
+  `identity.operatorClientId` and certificate; dry-run remains read-only and
+  reports the missing permissions instead of mutating. Pre-provisioned
+  credentials may also be supplied with `ENTRA_OPERATOR_CLIENT_ID` and
+  `ENTRA_OPERATOR_CERTIFICATE`. Unrelated owner key credentials are always
+  preserved; certificate/key match, expiry, file permissions and credential
+  identity are validated, and missing/invalid/expired operator material or
+  explicit rotation requires `--rotate-operator-certificate` (or the matching
+  provision flag) with an authorized principal. Rotation replaces only
+  MemoryWell-managed credentials, writes atomically, and reports credential
+  identity/revocation guidance without leaking secrets.
+- `identity reconcile` (requires `--authorize` unless `--dry-run`, only
+  requires `Application.ReadWrite.All` for writes / `Application.Read.All` for
+  dry-run) reads the current SWA origin from `--web-origin`,
+  `MEMORYWELL_WEB_ORIGIN`, or provisioning outputs, updates only SPA
+  redirect/logout URLs and MCP resource output, removes only previously
+  tracked obsolete managed URLs, and preserves owner/unrelated `.azurestaticapps.net`
+  and custom URLs (a generic suffix never proves ownership). Provision
+  `--reconcile-identity` runs this before publish; routine provisioning never
   mutates Graph without the flag.
+- `identity bootstrap` and `identity reconcile` apply `SUBSCRIPTION_ID` from
+  `.env` with `az account set --subscription` before Microsoft Graph calls;
+  `az login --tenant <external-tenant-id>` is still required so the tenant
+  token matches `ENTRA_TENANT_ID`. `--dry-run` and `identity status` do not
+  change the active subscription.
 - `identity status [--json]` reads local persisted identity state only (no
   Graph calls).
-- Dry runs still perform read-only token/discovery/Graph inspection but fail
-  closed on any mutation attempt and never write outputs. Identity outputs are
-  consumed automatically by `provision`/`publish web` when explicit ENTRA
-  environment values are absent.
+- Dry runs still perform read-only token/discovery/Graph inspection with
+  operation-specific read permissions but fail closed on any mutation attempt
+  and never write outputs. Identity outputs are consumed automatically by
+  `provision`/`publish web` when explicit ENTRA environment values are absent.
+  Create provisioning runs that will publish web validate these identity
+  prerequisites before any Azure mutation and fail fast with
+  bootstrap/override guidance instead of deploying and then failing at web
+  publish; `--bootstrap-identity` performs that bootstrap in the same
+  invocation.
 
 Required Graph permissions, initial owner setup and lifecycle/teardown rules
 live in [AUTH_IDENTITY.md](AUTH_IDENTITY.md); teardown refuses resource groups
@@ -330,10 +428,13 @@ completions:
   depends on it (or `--bicep-only` is active), the phase is counted under
   `skipped` in the summary and `Skipped phases:` line without fake deployment
   stages or child actions.
-- A functions-phase Bicep cache hit still continues to the BFF and web
-  publication operations on create runs; the skipped Bicep prepare operation is
-  shown without pretending deployment ran, and publish caches independently
-  skip unchanged artifacts.
+- A functions-phase Bicep cache hit still refreshes verified deployment
+  outputs and continues through runtime/CORS reconciliation (and explicit
+  identity reconciliation) before the BFF and web publication operations on
+  create runs; the skipped Bicep prepare operation is shown without pretending
+  deployment ran, and publish caches independently skip unchanged artifacts.
+  Reconciled configuration is included in the recorded fingerprint so a cache
+  hit can never retain stale identity or CORS configuration.
 - Phases excluded from the selected plan (`--only`/`--deployment-mode`) are
   omitted from the plan; phases after a failure are shown as `not run`, which
   is distinct from cache-hit skips. Post-deploy validation runs only for full

@@ -518,6 +518,10 @@ func TestTeardownCommandSharedImpliesAllowSharedDelete(t *testing.T) {
 			return az.Result{Stdout: "true\n"}
 		case strings.Contains(joined, "group exists"):
 			return az.Result{Stdout: "false\n"}
+		case strings.Contains(joined, "group show") && strings.Contains(joined, "rg-mw-shared"):
+			return az.Result{Stdout: `{"tags":{}}`}
+		case strings.Contains(joined, "resource list") && strings.Contains(joined, "rg-mw-shared"):
+			return az.Result{Stdout: "[]"}
 		}
 		return az.Result{}
 	}}

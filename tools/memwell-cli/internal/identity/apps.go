@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/peterjokumsen/memorywell/tools/memwell-cli/internal/ids"
 )
@@ -99,6 +101,17 @@ type requiredResourceAccess struct {
 	ResourceAccess []resourceAccess `json:"resourceAccess"`
 }
 
+type keyCredential struct {
+	DisplayName         string `json:"displayName,omitempty"`
+	KeyID               string `json:"keyId,omitempty"`
+	Type                string `json:"type"`
+	Usage               string `json:"usage"`
+	Key                 string `json:"key"`
+	CustomKeyIdentifier string `json:"customKeyIdentifier,omitempty"`
+	StartDateTime       string `json:"startDateTime,omitempty"`
+	EndDateTime         string `json:"endDateTime,omitempty"`
+}
+
 type application struct {
 	ID                     string                   `json:"id"`
 	AppID                  string                   `json:"appId"`
@@ -110,6 +123,7 @@ type application struct {
 	SPA                    *spaApplication          `json:"spa"`
 	Web                    *webApplication          `json:"web"`
 	RequiredResourceAccess []requiredResourceAccess `json:"requiredResourceAccess"`
+	KeyCredentials         []keyCredential          `json:"keyCredentials,omitempty"`
 }
 
 type apiRegistration struct {
@@ -141,7 +155,7 @@ func userFlowDisplayName(cfg Options) string {
 }
 
 func applicationSelect() string {
-	return "$select=id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess"
+	return "$select=id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess,keyCredentials"
 }
 
 func getApplicationByAppID(ctx context.Context, graph *graphClient, appID string) (*application, error) {
@@ -159,7 +173,7 @@ func getApplicationByAppID(ctx context.Context, graph *graphClient, appID string
 func findApplicationsByDisplayName(ctx context.Context, graph *graphClient, name string) ([]application, error) {
 	query := url.Values{}
 	query.Set(queryFilterKey, "displayName eq '"+escapeOData(name)+"'")
-	query.Set(querySelectKey, "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess")
+	query.Set(querySelectKey, "id,appId,displayName,signInAudience,identifierUris,tags,api,spa,web,requiredResourceAccess,keyCredentials")
 	var apps []application
 	if _, err := graph.list(ctx, "/applications?"+query.Encode(), &apps, "application"); err != nil {
 		return nil, err
@@ -189,7 +203,11 @@ func ensureAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 	if err != nil {
 		return nil, err
 	}
-	if update := apiApplicationUpdate(app, desiredScopes); len(update) > 0 {
+	update := apiApplicationUpdate(app, desiredScopes)
+	if !ownershipTagsMatch(app.Tags, opts, appRoleAPI) {
+		update["tags"] = mergeOwnershipTags(app.Tags, desiredAppTags(opts, appRoleAPI))
+	}
+	if len(update) > 0 {
 		if err := updateApplication(ctx, graph, opts, app.ID, update, "API application "+apiDisplayName(opts)); err != nil {
 			return nil, err
 		}
@@ -218,6 +236,7 @@ func ensureAPIRegistrationExists(ctx context.Context, graph *graphClient, opts O
 		"displayName":    apiDisplayName(opts),
 		"description":    "MemoryWell API (" + opts.Config.Environment + ")",
 		"signInAudience": defaultAudience,
+		"tags":           desiredAppTags(opts, appRoleAPI),
 	})
 	if err != nil {
 		return application{}, graphActionError("create API application", err)
@@ -257,7 +276,7 @@ func preflightGraphReads(ctx context.Context, graph *graphClient) error {
 		"/applications?$top=1&$select=id",
 		"/servicePrincipals?$top=1&$select=id",
 		"/oauth2PermissionGrants?$top=1&$select=id",
-		"/identity/authenticationEventsFlows?$top=1&$select=id",
+		"/identity/authenticationEventsFlows",
 	}
 	for _, path := range paths {
 		if err := graph.request(ctx, http.MethodGet, path, nil, nil); err != nil {
@@ -268,11 +287,53 @@ func preflightGraphReads(ctx context.Context, graph *graphClient) error {
 }
 
 func validateConfiguredApplications(ctx context.Context, graph *graphClient, opts Options, state *identityState) error {
-	if _, err := locateAPIApplication(ctx, graph, opts, state); err != nil {
+	apiApp, err := locateAPIApplication(ctx, graph, opts, state)
+	if err != nil {
 		return err
 	}
-	if _, err := locateSPAApplication(ctx, graph, opts, state); err != nil {
+	if apiApp != nil {
+		if err := validateRecordedServicePrincipal(ctx, graph, opts, labelAPIApplication, apiApp.AppID, state.lookupString("apiServicePrincipalId")); err != nil {
+			return err
+		}
+	}
+	apiClientID := state.apiClientID
+	if apiApp != nil {
+		apiClientID = apiApp.AppID
+	}
+	spaApp, err := locateSPAApplication(ctx, graph, opts, state, apiClientID)
+	if err != nil {
 		return err
+	}
+	if spaApp != nil {
+		if err := validateRecordedServicePrincipal(ctx, graph, opts, labelSPAApplication, spaApp.AppID, state.lookupString("spaServicePrincipalId")); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateRecordedServicePrincipal(ctx context.Context, graph *graphClient, opts Options, label, appID, expectedID string) error {
+	if strings.TrimSpace(expectedID) == "" {
+		return nil
+	}
+	query := url.Values{}
+	query.Set(queryFilterKey, "appId eq '"+escapeOData(appID)+"'")
+	query.Set(querySelectKey, "id,appId")
+	var principals []struct {
+		ID    string `json:"id"`
+		AppID string `json:"appId"`
+	}
+	if _, err := graph.list(ctx, "/servicePrincipals?"+query.Encode(), &principals, "servicePrincipal"); err != nil {
+		return graphActionError("validate recorded "+label+" service principal", err)
+	}
+	if len(principals) > 1 {
+		return fmt.Errorf("multiple service principals exist for %s app %s; refusing duplicate selection", label, appID)
+	}
+	if len(principals) == 0 {
+		return fmt.Errorf("recorded %s service principal was not found for app %s; refusing mismatched recorded ownership", label, appID)
+	}
+	if !strings.EqualFold(strings.TrimSpace(expectedID), strings.TrimSpace(principals[0].ID)) {
+		return fmt.Errorf("recorded %s service principal ID %s conflicts with tenant service principal %s for app %s; refusing mismatched ownership", label, expectedID, principals[0].ID, appID)
 	}
 	return nil
 }
@@ -286,6 +347,21 @@ func locateAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 		if app == nil {
 			return nil, fmt.Errorf("configured ENTRA_API_CLIENT_ID %s was not found in tenant %s; refusing to create a replacement application", state.apiClientID, state.tenantID)
 		}
+		if err := validateRecordedAppObjectID(app, state, "apiAppObjectId", labelAPIApplication); err != nil {
+			return nil, err
+		}
+		explicit := state.apiFromState || strings.TrimSpace(opts.lookup("ENTRA_API_CLIENT_ID")) != ""
+		allowUntagged := false
+		if explicit && !hasOwnershipTags(app.Tags) {
+			if applicationHasIdentifierURI(app, "api://"+app.AppID) ||
+				strings.EqualFold(strings.TrimSpace(app.DisplayName), apiDisplayName(opts)) {
+				allowUntagged = true
+			}
+		}
+		if err := validateApplicationOwnership(app, opts, appRoleAPI, allowUntagged,
+			"configured API application is untagged and does not verify as the owner's MemoryWell API registration (expected identifier URI api://"+app.AppID+" or display name "+apiDisplayName(opts)+")"); err != nil {
+			return nil, err
+		}
 		return app, nil
 	}
 	matches, err := findApplicationsByDisplayName(ctx, graph, apiDisplayName(opts))
@@ -296,6 +372,13 @@ func locateAPIApplication(ctx context.Context, graph *graphClient, opts Options,
 		return nil, fmt.Errorf("multiple API applications named %q exist in tenant %s; refusing duplicate selection", apiDisplayName(opts), state.tenantID)
 	}
 	if len(matches) == 1 {
+		if err := validateApplicationOwnership(&matches[0], opts, appRoleAPI, false,
+			"untagged API application discovered by display name is not verified MemoryWell ownership"); err != nil {
+			return nil, err
+		}
+		if err := validateRecordedAppObjectID(&matches[0], state, "apiAppObjectId", labelAPIApplication); err != nil {
+			return nil, err
+		}
 		return &matches[0], nil
 	}
 	return nil, nil
@@ -362,7 +445,7 @@ func scopeIDCollision(existing []permissionScope, desired permissionScope) bool 
 	return false
 }
 
-func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Options, appID, label string) (string, error) {
+func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Options, appID, label, expectedID string) (string, error) {
 	if strings.HasPrefix(appID, dryRunPlaceholderID) {
 		opts.Log.Info("Dry-run: would ensure service principal for " + label + " (" + appID + ").")
 		return dryRunPlaceholderID, nil
@@ -382,27 +465,60 @@ func ensureServicePrincipal(ctx context.Context, graph *graphClient, opts Option
 		return "", fmt.Errorf("multiple service principals exist for %s app %s; refusing duplicate selection", label, appID)
 	}
 	if len(principals) == 1 {
+		if expectedID != "" && !strings.EqualFold(strings.TrimSpace(expectedID), strings.TrimSpace(principals[0].ID)) {
+			return "", fmt.Errorf("recorded %s service principal ID %s conflicts with tenant service principal %s for app %s; refusing mismatched ownership", label, expectedID, principals[0].ID, appID)
+		}
 		return principals[0].ID, nil
+	}
+	if expectedID != "" {
+		return "", fmt.Errorf("recorded %s service principal %s for app %s was not found; refusing to create a replacement", label, expectedID, appID)
 	}
 	if graph.DryRun {
 		opts.Log.Info("Dry-run: would create service principal for " + label + " (" + appID + ").")
 		return dryRunPlaceholderID, nil
 	}
-	var created struct {
-		ID string `json:"id"`
-	}
-	if err := graph.post(ctx, "/servicePrincipals", map[string]any{"appId": appID}, &created); err != nil {
-		return "", graphActionError("create service principal for "+label, err)
-	}
-	if created.ID == "" {
-		return "", fmt.Errorf("Microsoft Graph created a service principal for %s without an id", label)
+	servicePrincipalID, err := createServicePrincipalWithRetry(ctx, graph, opts, appID, label)
+	if err != nil {
+		return "", err
 	}
 	opts.Log.Success("Created service principal for " + label)
-	return created.ID, nil
+	return servicePrincipalID, nil
+}
+
+func createServicePrincipalWithRetry(ctx context.Context, graph *graphClient, opts Options, appID, label string) (string, error) {
+	const maxAttempts = 6
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var created struct {
+			ID string `json:"id"`
+		}
+		err := graph.post(ctx, "/servicePrincipals", map[string]any{"appId": appID}, &created)
+		if err == nil {
+			if created.ID == "" {
+				return "", fmt.Errorf("Microsoft Graph created a service principal for %s without an id", label)
+			}
+			return created.ID, nil
+		}
+		if !isServicePrincipalAppPropagationError(err) || attempt == maxAttempts {
+			return "", graphActionError("create service principal for "+label, err)
+		}
+		opts.Log.Warn("Application " + appID + " is not visible in Microsoft Entra yet; retrying service principal creation...")
+		opts.Sleep(3 * time.Second)
+	}
+	return "", fmt.Errorf("create service principal for %s did not complete", label)
+}
+
+func isServicePrincipalAppPropagationError(err error) bool {
+	var graphErr *graphError
+	if !asGraphError(err, &graphErr) || graphErr.Status != http.StatusBadRequest {
+		return false
+	}
+	message := strings.ToLower(graphErr.Message)
+	return strings.Contains(message, "does not reference a valid application object") ||
+		strings.Contains(message, "queried reference-property objects are not present")
 }
 
 func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, apiReg *apiRegistration) (*spaRegistration, error) {
-	existing, err := locateSPAApplication(ctx, graph, opts, state)
+	existing, err := locateSPAApplication(ctx, graph, opts, state, apiReg.ClientID)
 	if err != nil {
 		return nil, err
 	}
@@ -423,6 +539,7 @@ func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 			"displayName":            spaDisplayName(opts),
 			"description":            "MemoryWell browser SPA (" + opts.Config.Environment + ")",
 			"signInAudience":         defaultAudience,
+			"tags":                   desiredAppTags(opts, appRoleSPA),
 			"requiredResourceAccess": apiAccess,
 			"spa":                    spaApplication{RedirectURIs: desiredRedirects},
 			"web": webApplication{
@@ -461,7 +578,7 @@ func ensureSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 	return reconcileSPAApplication(ctx, graph, opts, state, apiReg, existing, apiAccess)
 }
 
-func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (*application, error) {
+func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, apiClientID string) (*application, error) {
 	if state.spaClientID != "" {
 		app, err := getApplicationByAppID(ctx, graph, state.spaClientID)
 		if err != nil {
@@ -470,6 +587,15 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		if app == nil {
 			return nil, fmt.Errorf("configured ENTRA_SPA_CLIENT_ID %s was not found in tenant %s; refusing to create a replacement application", state.spaClientID, state.tenantID)
 		}
+		if err := validateRecordedAppObjectID(app, state, "spaAppObjectId", labelSPAApplication); err != nil {
+			return nil, err
+		}
+		allowUntagged := state.spaFromState || legacySPAAdoptionVerified(app, opts, apiClientID)
+		if err := validateApplicationOwnership(app, opts, appRoleSPA, allowUntagged,
+			"configured SPA application is untagged and does not verify as the legacy MemoryWell SPA bound to API "+apiClientID+" for environment "+opts.Config.Environment); err != nil {
+			return nil, err
+		}
+		opts.logLegacyAdoption(app, allowUntagged && !hasOwnershipTags(app.Tags))
 		return app, nil
 	}
 	matches, err := findApplicationsByDisplayName(ctx, graph, spaDisplayName(opts))
@@ -480,9 +606,48 @@ func locateSPAApplication(ctx context.Context, graph *graphClient, opts Options,
 		return nil, fmt.Errorf("multiple SPA applications named %q exist in tenant %s; refusing duplicate selection", spaDisplayName(opts), state.tenantID)
 	}
 	if len(matches) == 1 {
+		allowUntagged := legacySPAAdoptionVerified(&matches[0], opts, apiClientID)
+		if err := validateApplicationOwnership(&matches[0], opts, appRoleSPA, allowUntagged,
+			"untagged SPA application discovered by display name is not verified as the legacy MemoryWell SPA bound to API "+apiClientID+" for environment "+opts.Config.Environment); err != nil {
+			return nil, err
+		}
+		if err := validateRecordedAppObjectID(&matches[0], state, "spaAppObjectId", labelSPAApplication); err != nil {
+			return nil, err
+		}
+		opts.logLegacyAdoption(&matches[0], allowUntagged && !hasOwnershipTags(matches[0].Tags))
 		return &matches[0], nil
 	}
 	return nil, nil
+}
+
+func legacySPAAdoptionVerified(app *application, opts Options, apiClientID string) bool {
+	if app == nil || strings.TrimSpace(apiClientID) == "" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(app.DisplayName), spaDisplayName(opts)) {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(app.SignInAudience), defaultAudience) {
+		return false
+	}
+	for _, entry := range app.RequiredResourceAccess {
+		if !strings.EqualFold(strings.TrimSpace(entry.ResourceAppID), strings.TrimSpace(apiClientID)) {
+			continue
+		}
+		for _, access := range entry.ResourceAccess {
+			if strings.EqualFold(strings.TrimSpace(access.Type), "Scope") && strings.TrimSpace(access.ID) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (o Options) logLegacyAdoption(app *application, adopted bool) {
+	if !adopted || o.Log == nil {
+		return
+	}
+	o.Log.Warn("Adopting verified legacy untagged MemoryWell SPA application " + app.AppID + " and adding ownership tags; API binding verified.")
 }
 
 func reconcileSPAApplication(
@@ -500,6 +665,9 @@ func reconcileSPAApplication(
 	desiredLogout := logoutTarget(state.webOrigin)
 	logout, managedLogout := reconcileSPALogout(existingLogout, state, desiredLogout, opts)
 	update := spaApplicationUpdate(existing, existingRedirects, redirects, state.webOrigin, existingLogout, logout, apiAccess)
+	if !ownershipTagsMatch(existing.Tags, opts, appRoleSPA) {
+		update["tags"] = mergeOwnershipTags(existing.Tags, desiredAppTags(opts, appRoleSPA))
+	}
 	if len(update) > 0 && graph.DryRun {
 		opts.Log.Info("Dry-run: would update SPA application " + spaDisplayName(opts) + " configuration (redirects/logout/PKCE/permissions).")
 	} else if len(update) > 0 {
@@ -556,7 +724,7 @@ func reconcileSPALogout(existingLogout string, state *identityState, desiredLogo
 	if existingLogout == desiredLogout {
 		return desiredLogout, desiredLogout
 	}
-	if existingLogout == "" || isSWAManagedURI(existingLogout) || (previous != "" && existingLogout == previous) {
+	if existingLogout == "" || (previous != "" && existingLogout == previous) {
 		opts.Log.Info("Reconciling SPA logout URL to " + desiredLogout)
 		return desiredLogout, desiredLogout
 	}
@@ -643,22 +811,13 @@ func stringSet(values []string) map[string]bool {
 }
 
 func isObsoleteManagedURI(uri string, previous map[string]bool) bool {
-	return previous[uri] || isSWAManagedURI(uri)
+	return previous[uri]
 }
 
 func appendOptional(target *[]string, value string) {
 	if target != nil {
 		*target = append(*target, value)
 	}
-}
-
-func isSWAManagedURI(raw string) bool {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Host == "" {
-		return false
-	}
-	host := strings.ToLower(parsed.Hostname())
-	return strings.HasSuffix(host, ".azurestaticapps.net")
 }
 
 func mergeRequiredResourceAccess(existing, desired []requiredResourceAccess) []requiredResourceAccess {
@@ -728,7 +887,7 @@ func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, s
 		opts.Log.Info("Dry-run: would ensure administrator consent grant (AllPrincipals) for browser scope " + browserScopeValue + ".")
 		return nil
 	}
-	grants, err := listPermissionGrants(ctx, graph, spaSPID)
+	grants, err := listPermissionGrants(ctx, graph, opts, spaSPID)
 	if err != nil {
 		return err
 	}
@@ -737,7 +896,10 @@ func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, s
 		return fmt.Errorf("multiple administrator consent grants exist for SPA %s to API %s; refusing duplicate selection", spaSPID, apiSPID)
 	}
 	if count == 1 {
-		return reconcileAdminConsentGrant(ctx, graph, opts, matching)
+		if err := reconcileAdminConsentGrant(ctx, graph, opts, matching); err != nil {
+			return err
+		}
+		return verifyAdminConsentGrant(ctx, graph, opts, spaSPID, apiSPID)
 	}
 	if graph.DryRun {
 		opts.Log.Info("Dry-run: would create administrator consent grant (AllPrincipals) for browser scope " + browserScopeValue + ".")
@@ -756,18 +918,69 @@ func ensureAdminConsent(ctx context.Context, graph *graphClient, opts Options, s
 		return graphActionError("create administrator consent grant", err)
 	}
 	opts.Log.Success("Granted administrator consent for browser scope " + browserScopeValue)
-	return nil
+	return verifyAdminConsentGrant(ctx, graph, opts, spaSPID, apiSPID)
 }
 
-func listPermissionGrants(ctx context.Context, graph *graphClient, spaSPID string) ([]permissionGrant, error) {
+func verifyAdminConsentGrant(ctx context.Context, graph *graphClient, opts Options, spaSPID, apiSPID string) error {
+	if graph.DryRun {
+		return nil
+	}
+	var lastProblem string
+	for attempt := 1; attempt <= 5; attempt++ {
+		grants, err := listPermissionGrants(ctx, graph, opts, spaSPID)
+		if err != nil {
+			return err
+		}
+		matching, count := matchingAdminGrants(grants, apiSPID)
+		switch {
+		case count == 1 && strings.TrimSpace(matching.Scope) == browserScopeValue:
+			return nil
+		case count > 1:
+			return fmt.Errorf("multiple administrator consent grants exist for SPA %s to API %s; refusing ambiguous consent", spaSPID, apiSPID)
+		case count == 0:
+			lastProblem = "administrator consent grant is not visible yet"
+		default:
+			lastProblem = "administrator consent grant scope drifted to " + strconv.Quote(matching.Scope)
+		}
+		if attempt == 5 {
+			break
+		}
+		opts.Log.Warn("Verifying administrator consent grant: " + lastProblem + "; retrying...")
+		opts.Sleep(3 * time.Second)
+	}
+	return fmt.Errorf("administrator consent was not verified for SPA %s to API %s: %s", spaSPID, apiSPID, lastProblem)
+}
+
+func listPermissionGrants(ctx context.Context, graph *graphClient, opts Options, spaSPID string) ([]permissionGrant, error) {
 	query := url.Values{}
 	query.Set(queryFilterKey, "clientId eq '"+escapeOData(spaSPID)+"'")
 	query.Set(querySelectKey, "id,clientId,consentType,principalId,resourceId,scope")
-	var grants []permissionGrant
-	if _, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant"); err != nil {
-		return nil, graphActionError("read delegated permission grants", err)
+	const maxAttempts = 6
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var grants []permissionGrant
+		_, err := graph.list(ctx, "/oauth2PermissionGrants?"+query.Encode(), &grants, "oauth2PermissionGrant")
+		if err == nil {
+			return grants, nil
+		}
+		lastErr = err
+		if !isGrantLookupPropagationError(err) || attempt == maxAttempts {
+			break
+		}
+		opts.Log.Warn("Service principal " + spaSPID + " is not visible in permission grants yet; retrying...")
+		opts.Sleep(3 * time.Second)
 	}
-	return grants, nil
+	return nil, graphActionError("read delegated permission grants", lastErr)
+}
+
+func isGrantLookupPropagationError(err error) bool {
+	var graphErr *graphError
+	if !asGraphError(err, &graphErr) || graphErr.Status != http.StatusNotFound {
+		return false
+	}
+	message := strings.ToLower(graphErr.Message)
+	return strings.Contains(message, "does not exist") ||
+		strings.Contains(message, "reference-property objects are not present")
 }
 
 func matchingAdminGrants(grants []permissionGrant, apiSPID string) (permissionGrant, int) {

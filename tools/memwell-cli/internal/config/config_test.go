@@ -282,6 +282,41 @@ func TestLoadReadsDotEnvWithProcessOverride(t *testing.T) {
 	}
 }
 
+func TestLoadExportsDotEnvValuesWithoutOverridingProcess(t *testing.T) {
+	root := t.TempDir()
+	dotEnv := "MEMWELL_TEST_DOTENV_ONLY=fromfile\nMEMWELL_TEST_DOTENV_OVERRIDE=fromfile\n"
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte(dotEnv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMWELL_ROOT", root)
+	t.Setenv("MEMWELL_TEST_DOTENV_OVERRIDE", "fromenv")
+	restoreEnv(t, "MEMWELL_TEST_DOTENV_ONLY")
+	if err := os.Unsetenv("MEMWELL_TEST_DOTENV_ONLY"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := os.Getenv("MEMWELL_TEST_DOTENV_ONLY"); got != "fromfile" {
+		t.Fatalf("dotenv-only value = %q, want fromfile", got)
+	}
+	if got := os.Getenv("MEMWELL_TEST_DOTENV_OVERRIDE"); got != "fromenv" {
+		t.Fatalf("process override = %q, want fromenv", got)
+	}
+}
+
+func restoreEnv(t *testing.T, key string) {
+	t.Helper()
+	old, existed := os.LookupEnv(key)
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(key, old)
+			return
+		}
+		_ = os.Unsetenv(key)
+	})
+}
+
 func TestResolveRoot(t *testing.T) {
 	t.Run("env override", func(t *testing.T) {
 		t.Setenv("MEMWELL_ROOT", "/custom/root")

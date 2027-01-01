@@ -18,6 +18,8 @@ const (
 	CommandBootstrap = "bootstrap"
 	CommandReconcile = "reconcile"
 	CommandStatus    = "status"
+
+	identityHTTPRequestTimeout = 120 * time.Second
 )
 
 // Options are the dependencies and flags for one identity command invocation.
@@ -35,6 +37,9 @@ type Options struct {
 	JSON         bool
 	Lookup       func(string) string
 	Now          func() time.Time
+	Sleep        func(time.Duration)
+
+	RotateOperatorCertificate bool
 }
 
 func (o *Options) setDefaults() {
@@ -45,10 +50,13 @@ func (o *Options) setDefaults() {
 		o.Lookup = os.Getenv
 	}
 	if o.HTTP == nil {
-		o.HTTP = &httpClient{timeout: 15 * time.Second}
+		o.HTTP = &httpClient{timeout: identityHTTPRequestTimeout}
 	}
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.Sleep == nil {
+		o.Sleep = time.Sleep
 	}
 }
 
@@ -61,7 +69,7 @@ func (o *Options) lookup(name string) string {
 
 func (o *Options) httpClient() HTTPDoer {
 	if o.HTTP == nil {
-		o.HTTP = &httpClient{timeout: 15 * time.Second}
+		o.HTTP = &httpClient{timeout: identityHTTPRequestTimeout}
 	}
 	return o.HTTP
 }
@@ -74,6 +82,8 @@ type identityState struct {
 	tenantID      string
 	apiClientID   string
 	spaClientID   string
+	apiFromState  bool
+	spaFromState  bool
 	webOrigin     string
 	previousState map[string]any
 }
@@ -115,7 +125,9 @@ func loadIdentityState(opts Options) (*identityState, error) {
 	if err := validateIdentifier(state.tenantID, "ENTRA_TENANT_ID"); err != nil {
 		return nil, err
 	}
-	if state.apiClientID, err = bindValue(state.lookupString("apiClientId"), opts.lookup("ENTRA_API_CLIENT_ID"), "ENTRA_API_CLIENT_ID", "API application client ID"); err != nil {
+	savedAPI := strings.TrimSpace(state.lookupString("apiClientId"))
+	savedSPA := strings.TrimSpace(state.lookupString("spaClientId"))
+	if state.apiClientID, err = bindValue(savedAPI, opts.lookup("ENTRA_API_CLIENT_ID"), "ENTRA_API_CLIENT_ID", "API application client ID"); err != nil {
 		return nil, err
 	}
 	if state.apiClientID != "" {
@@ -123,13 +135,18 @@ func loadIdentityState(opts Options) (*identityState, error) {
 			return nil, err
 		}
 	}
-	if state.spaClientID, err = bindValue(state.lookupString("spaClientId"), opts.lookup("ENTRA_SPA_CLIENT_ID"), "ENTRA_SPA_CLIENT_ID", "SPA application client ID"); err != nil {
+	state.apiFromState = savedAPI != "" && strings.EqualFold(savedAPI, state.apiClientID)
+	if state.spaClientID, err = bindValue(savedSPA, opts.lookup("ENTRA_SPA_CLIENT_ID"), "ENTRA_SPA_CLIENT_ID", "SPA application client ID"); err != nil {
 		return nil, err
 	}
 	if state.spaClientID != "" {
 		if err := validateIdentifier(state.spaClientID, "ENTRA_SPA_CLIENT_ID"); err != nil {
 			return nil, err
 		}
+	}
+	state.spaFromState = savedSPA != "" && strings.EqualFold(savedSPA, state.spaClientID)
+	if state.apiClientID != "" && state.spaClientID != "" && strings.EqualFold(state.apiClientID, state.spaClientID) {
+		return nil, fmt.Errorf("ENTRA_API_CLIENT_ID and ENTRA_SPA_CLIENT_ID must be distinct; refusing shared API/SPA application %s", state.apiClientID)
 	}
 	origin, err := resolveWebOrigin(opts, outputs)
 	if err != nil {
