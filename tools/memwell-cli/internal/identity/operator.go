@@ -352,47 +352,63 @@ func missingPermissionsError(opts Options, missing []string, operation string) e
 	return fmt.Errorf("Microsoft Graph token lacks required permissions for %s: %s. %s.", operation, strings.Join(missing, ", "), action)
 }
 
-func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (*application, error) {
-	explicitID := strings.TrimSpace(opts.lookup("ENTRA_OPERATOR_CLIENT_ID"))
-	if explicitID == "" {
-		explicitID = strings.TrimSpace(state.lookupString("operatorClientId"))
-	}
-	if explicitID != "" {
-		app, err := getApplicationByAppID(ctx, graph, explicitID)
-		if err != nil {
-			return nil, graphActionError("read configured identity operator application", err)
-		}
-		if app == nil {
-			return nil, fmt.Errorf("configured identity operator application %s was not found in tenant %s; refusing to create a replacement", explicitID, state.tenantID)
-		}
-		if err := validateRecordedAppObjectID(app, state, "operatorAppObjectId", labelIdentityOperator); err != nil {
-			return nil, err
-		}
-		if err := validateApplicationOwnership(app, opts, appRoleOperator, true, ""); err != nil {
-			return nil, err
-		}
-		return app, nil
+func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, requiredRoles []graphAppRole) (*application, error) {
+	if explicitID := configuredOperatorClientID(opts, state); explicitID != "" {
+		return loadConfiguredOperatorApplication(ctx, graph, opts, state, explicitID)
 	}
 	name := identityOperatorAppName(opts)
 	matches, err := findApplicationsByDisplayName(ctx, graph, name)
 	if err != nil {
 		return nil, graphActionError("look up identity operator application", err)
 	}
-	if len(matches) > 1 {
+	switch len(matches) {
+	case 0:
+		return createOperatorApplication(ctx, graph, opts, name)
+	case 1:
+		return adoptOperatorApplication(opts, state, &matches[0], requiredRoles)
+	default:
 		return nil, fmt.Errorf("multiple identity operator applications named %q exist; refusing duplicate selection", name)
 	}
-	if len(matches) == 1 {
-		allowUntagged := legacyOperatorAdoptionVerified(&matches[0], opts, state)
-		if err := validateApplicationOwnership(&matches[0], opts, appRoleOperator, allowUntagged,
-			"untagged identity operator application discovered by display name is not verified MemoryWell ownership; set ENTRA_OPERATOR_CLIENT_ID with verified credentials or remove the unrelated application"); err != nil {
-			return nil, err
-		}
-		if err := validateRecordedAppObjectID(&matches[0], state, "operatorAppObjectId", labelIdentityOperator); err != nil {
-			return nil, err
-		}
-		opts.logLegacyOperatorAdoption(&matches[0], allowUntagged && !hasOwnershipTags(matches[0].Tags))
-		return &matches[0], nil
+}
+
+func configuredOperatorClientID(opts Options, state *identityState) string {
+	if explicitID := strings.TrimSpace(opts.lookup("ENTRA_OPERATOR_CLIENT_ID")); explicitID != "" {
+		return explicitID
 	}
+	return strings.TrimSpace(state.lookupString("operatorClientId"))
+}
+
+func loadConfiguredOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState, explicitID string) (*application, error) {
+	app, err := getApplicationByAppID(ctx, graph, explicitID)
+	if err != nil {
+		return nil, graphActionError("read configured identity operator application", err)
+	}
+	if app == nil {
+		return nil, fmt.Errorf("configured identity operator application %s was not found in tenant %s; refusing to create a replacement", explicitID, state.tenantID)
+	}
+	if err := validateRecordedAppObjectID(app, state, "operatorAppObjectId", labelIdentityOperator); err != nil {
+		return nil, err
+	}
+	if err := validateApplicationOwnership(app, opts, appRoleOperator, true, ""); err != nil {
+		return nil, err
+	}
+	return app, nil
+}
+
+func adoptOperatorApplication(opts Options, state *identityState, app *application, requiredRoles []graphAppRole) (*application, error) {
+	allowUntagged := legacyOperatorAdoptionVerified(app, opts, state, requiredRoles)
+	if err := validateApplicationOwnership(app, opts, appRoleOperator, allowUntagged,
+		"untagged identity operator application discovered by display name is not verified MemoryWell ownership; set ENTRA_OPERATOR_CLIENT_ID with verified credentials or remove the unrelated application"); err != nil {
+		return nil, err
+	}
+	if err := validateRecordedAppObjectID(app, state, "operatorAppObjectId", labelIdentityOperator); err != nil {
+		return nil, err
+	}
+	opts.logLegacyOperatorAdoption(app, allowUntagged && !hasOwnershipTags(app.Tags))
+	return app, nil
+}
+
+func createOperatorApplication(ctx context.Context, graph *graphClient, opts Options, name string) (*application, error) {
 	created := &application{}
 	if err := graph.post(ctx, "/applications", map[string]any{
 		"displayName":    name,
@@ -411,7 +427,7 @@ func locateOperatorApplication(ctx context.Context, graph *graphClient, opts Opt
 	return created, nil
 }
 
-func legacyOperatorAdoptionVerified(app *application, opts Options, state *identityState) bool {
+func legacyOperatorAdoptionVerified(app *application, opts Options, state *identityState, requiredRoles []graphAppRole) bool {
 	if app == nil {
 		return false
 	}
@@ -437,7 +453,7 @@ func legacyOperatorAdoptionVerified(app *application, opts Options, state *ident
 	if hasManagedOperatorCredential(app) {
 		return true
 	}
-	return operatorRequiredAccessShapeMatches(app, opts)
+	return operatorRequiredAccessShapeMatches(app, requiredRoles)
 }
 
 func parseOperatorCertificateFile(path string) (*x509.Certificate, *rsa.PrivateKey, error) {
@@ -448,21 +464,65 @@ func parseOperatorCertificateFile(path string) (*x509.Certificate, *rsa.PrivateK
 	return parseOperatorCertificate(raw)
 }
 
-func operatorRequiredAccessShapeMatches(app *application, opts Options) bool {
-	wanted := len(requiredOperatorAppRoleValues(opts))
+func operatorRequiredAccessShapeMatches(app *application, requiredRoles []graphAppRole) bool {
+	wanted := requiredRoleIDSet(requiredRoles)
+	if len(wanted) == 0 {
+		return false
+	}
+	found, ok := operatorGraphRoleIDSet(app)
+	if !ok || len(found) != len(wanted) {
+		return false
+	}
+	for id := range wanted {
+		if !found[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func requiredRoleIDSet(roles []graphAppRole) map[string]bool {
+	ids := map[string]bool{}
+	for _, role := range roles {
+		id := strings.ToLower(strings.TrimSpace(role.ID))
+		if id == "" {
+			return nil
+		}
+		ids[id] = true
+	}
+	return ids
+}
+
+func operatorGraphRoleIDSet(app *application) (map[string]bool, bool) {
+	found := map[string]bool{}
+	matchedGraphResource := false
 	for _, entry := range app.RequiredResourceAccess {
 		if !strings.EqualFold(strings.TrimSpace(entry.ResourceAppID), graphAppID) {
 			continue
 		}
-		roles := 0
-		for _, access := range entry.ResourceAccess {
-			if strings.EqualFold(strings.TrimSpace(access.Type), "Role") && strings.TrimSpace(access.ID) != "" {
-				roles++
-			}
+		matchedGraphResource = true
+		if !collectRoleAccessIDs(entry.ResourceAccess, found) {
+			return nil, false
 		}
-		return roles == wanted && wanted > 0
 	}
-	return false
+	if !matchedGraphResource {
+		return nil, false
+	}
+	return found, true
+}
+
+func collectRoleAccessIDs(accesses []resourceAccess, found map[string]bool) bool {
+	for _, access := range accesses {
+		if !strings.EqualFold(strings.TrimSpace(access.Type), "Role") {
+			return false
+		}
+		id := strings.ToLower(strings.TrimSpace(access.ID))
+		if id == "" || found[id] {
+			return false
+		}
+		found[id] = true
+	}
+	return true
 }
 
 func (o Options) logLegacyOperatorAdoption(app *application, adopted bool) {
@@ -473,15 +533,15 @@ func (o Options) logLegacyOperatorAdoption(app *application, adopted bool) {
 }
 
 func ensureOperatorApplication(ctx context.Context, graph *graphClient, opts Options, state *identityState) (operatorCredentials, map[string]any, error) {
-	app, err := locateOperatorApplication(ctx, graph, opts, state)
-	if err != nil {
-		return operatorCredentials{}, nil, err
-	}
 	graphSP, roles, err := loadGraphAppRoles(ctx, graph)
 	if err != nil {
 		return operatorCredentials{}, nil, err
 	}
 	roleIDs, err := resolveOperatorRoleIDs(roles, requiredOperatorAppRoleValues(opts))
+	if err != nil {
+		return operatorCredentials{}, nil, err
+	}
+	app, err := locateOperatorApplication(ctx, graph, opts, state, roleIDs)
 	if err != nil {
 		return operatorCredentials{}, nil, err
 	}
@@ -639,6 +699,7 @@ func hasManagedOperatorCredential(app *application) bool {
 func sanitizeCredentialForPatch(credential keyCredential) keyCredential {
 	return keyCredential{
 		DisplayName:         credential.DisplayName,
+		KeyID:               credential.KeyID,
 		Type:                credential.Type,
 		Usage:               credential.Usage,
 		Key:                 credential.Key,
@@ -1035,10 +1096,12 @@ func isCertificatePropagationFailure(body []byte) bool {
 }
 
 func signOperatorAssertion(certificate *x509.Certificate, key *rsa.PrivateKey, clientID, audience string, now time.Time) (string, error) {
+	thumbprintSHA256 := sha256.Sum256(certificate.Raw)
 	header, err := json.Marshal(map[string]any{
-		"alg": "PS256",
-		"typ": "JWT",
-		"x5t": base64.RawURLEncoding.EncodeToString(certificateThumbprint(certificate)),
+		"alg":      "PS256",
+		"typ":      "JWT",
+		"x5t":      base64.RawURLEncoding.EncodeToString(certificateThumbprint(certificate)),
+		"x5t#S256": base64.RawURLEncoding.EncodeToString(thumbprintSHA256[:]),
 	})
 	if err != nil {
 		return "", err
