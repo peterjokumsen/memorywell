@@ -6,7 +6,6 @@ UX intent, testing, and workflow details live under `docs/` (`docs/PLAN.md`,
 `docs/ARCHITECTURE.md`, `docs/UX.md`, `docs/TESTING.md`). Update the
 authoritative document rather than duplicating rules here.
 
-
 ## Simplification-first delivery
 
 - Deliver the smallest practical change with demonstrable user, operational,
