@@ -52,9 +52,9 @@ def _write_archive(path: Path, members: list[tuple[str, bytes, str]]) -> None:
 class FakeRelease:
     def __init__(self, root: Path, binary: bytes | None = None) -> None:
         self.root = root
-        archive = root / "sonar-local-v0.7.0-test.tar.gz"
+        archive = root / "sonar-local-v0.8.0-test.tar.gz"
         payload = binary or _script(
-            'if [ "$1" = "--version" ]; then echo "sonar-local v0.7.0"; fi\n'
+            'if [ "$1" = "--version" ]; then echo "sonar-local v0.8.0"; fi\n'
         )
         _write_archive(archive, [("sonar-local", payload, "file")])
         self.archive = archive
@@ -74,8 +74,8 @@ class FakeRelease:
 
 class ReleasePinTests(unittest.TestCase):
     def test_pinned_release_assets_and_contract_evidence_are_exact(self):
-        self.assertEqual(sonar_local.RELEASE_TAG, "v0.7.0")
-        self.assertEqual(sonar_local.BINARY_VERSION_OUTPUT, "sonar-local v0.7.0")
+        self.assertEqual(sonar_local.RELEASE_TAG, "v0.8.0")
+        self.assertEqual(sonar_local.BINARY_VERSION_OUTPUT, "sonar-local v0.8.0")
         self.assertEqual(
             set(sonar_local.RELEASE_ASSETS),
             {"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64"},
@@ -83,16 +83,22 @@ class ReleasePinTests(unittest.TestCase):
         for platform, asset in sonar_local.RELEASE_ASSETS.items():
             self.assertEqual(asset.platform, platform)
             self.assertEqual(
-                asset.archive_name, f"sonar-local-v0.7.0-{platform}.tar.gz"
+                asset.archive_name, f"sonar-local-v0.8.0-{platform}.tar.gz"
             )
             self.assertRegex(asset.archive_sha256, r"^[0-9a-f]{64}$")
             self.assertRegex(asset.binary_sha256, r"^[0-9a-f]{64}$")
             self.assertEqual(
                 sonar_local.release_url(asset),
                 "https://github.com/peterjokumsen/ci-reporting/releases/download/"
-                f"v0.7.0/sonar-local-v0.7.0-{platform}.tar.gz",
+                f"v0.8.0/sonar-local-v0.8.0-{platform}.tar.gz",
             )
         provenance = json.loads((CONTRACT / "PROVENANCE.json").read_text(encoding="utf-8"))
+        self.assertEqual(provenance["repository"], "peterjokumsen/ci-reporting")
+        self.assertEqual(provenance["release"], sonar_local.RELEASE_TAG)
+        self.assertEqual(provenance["tag"], sonar_local.RELEASE_TAG)
+        self.assertEqual(
+            provenance["tagCommit"], "2f0dea4256d90eae568156a9394dca05413c173a"
+        )
         self.assertEqual(_sha256(CONTRACT / "SHA256SUMS"), provenance["sha256sumsSha256"])
         self.assertEqual(_sha256(CONTRACT / "result.schema.json"), provenance["schemaSha256"])
         evaluator = json.loads((EVALUATOR.parent / "PROVENANCE.json").read_text(encoding="utf-8"))
@@ -317,7 +323,7 @@ class WrapperTests(unittest.TestCase):
             )
             marker = Path(tmp) / "executed"
             binary.write_bytes(
-                _script(f'touch "{marker}"\necho "sonar-local v0.7.0"\n')
+                _script(f'touch "{marker}"\necho "sonar-local v0.8.0"\n')
             )
             binary.chmod(0o755)
             with self.assertRaisesRegex(sonar_local.SonarLocalWrapperError, "checksum mismatch"):
@@ -374,7 +380,7 @@ class WrapperTests(unittest.TestCase):
         with contextlib.redirect_stdout(stdout):
             code = cli.main(["sonar-local", "--help"])
         self.assertEqual(code, 0)
-        self.assertIn("pinned ci-reporting sonar-local v0.7.0", stdout.getvalue())
+        self.assertIn("pinned ci-reporting sonar-local v0.8.0", stdout.getvalue())
         stderr = io.StringIO()
         with mock.patch.object(
             sonar_local,
@@ -405,7 +411,7 @@ class WrapperTests(unittest.TestCase):
                     )
             conflict = root / "cache-conflict"
             conflict.mkdir()
-            (conflict / "v0.7.0").write_text("not a directory", encoding="utf-8")
+            (conflict / "v0.8.0").write_text("not a directory", encoding="utf-8")
             with self.assertRaisesRegex(
                 sonar_local.SonarLocalWrapperError, "Could not install"
             ):
@@ -606,7 +612,7 @@ class WrapperTests(unittest.TestCase):
             ):
                 sonar_local._verify_binary(link, asset)
             script = root / "script"
-            script.write_bytes(_script('echo "sonar-local v0.7.0"\n'))
+            script.write_bytes(_script('echo "sonar-local v0.8.0"\n'))
             script.chmod(0o644)
             script_asset = sonar_local.ReleaseAsset(
                 platform="test",
@@ -625,10 +631,10 @@ class WrapperTests(unittest.TestCase):
             root = Path(tmp)
             fake = FakeRelease(root)
             cache = root / "cache-link"
-            (cache / "v0.7.0").mkdir(parents=True)
+            (cache / "v0.8.0").mkdir(parents=True)
             target = root / "real-platform"
             target.mkdir()
-            (cache / "v0.7.0" / "test-platform").symlink_to(target)
+            (cache / "v0.8.0" / "test-platform").symlink_to(target)
             with self.assertRaisesRegex(
                 sonar_local.SonarLocalWrapperError, "cache directory must not be a symlink"
             ):
@@ -637,7 +643,7 @@ class WrapperTests(unittest.TestCase):
                 )
             cache2 = root / "cache-race"
             binary_path = (
-                cache2 / "v0.7.0" / "test-platform" / "sonar-local"
+                cache2 / "v0.8.0" / "test-platform" / "sonar-local"
             )
 
             def racing_downloader(url: str, destination: Path) -> None:

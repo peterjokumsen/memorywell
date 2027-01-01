@@ -1,8 +1,8 @@
 {
   "repository": "peterjokumsen/ci-reporting",
-  "release": "v0.7.0",
-  "tag": "v0.7.0",
-  "tagCommit": "c2014d80f5bc549ba07cd660356cb2de6ef3c029",
+  "release": "v0.8.0",
+  "tag": "v0.8.0",
+  "tagCommit": "2f0dea4256d90eae568156a9394dca05413c173a",
   "sourcePath": "contracts/sonar-local/v1",
   "sha256sumsSha256": "65276c1decdc7af3814482ba24e960ddd96e65c5fb42a92f1fc298410c9fd255",
   "schemaSha256": "6eb3077a184098e0c6155ca8b6e12188e979164142269e1774a08dfa373d5294"

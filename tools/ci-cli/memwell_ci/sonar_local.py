@@ -18,8 +18,8 @@ from typing import Any, Callable
 from .validation import sanitize_text
 
 RELEASE_REPO = "peterjokumsen/ci-reporting"
-RELEASE_TAG = "v0.7.0"
-BINARY_VERSION_OUTPUT = "sonar-local v0.7.0"
+RELEASE_TAG = "v0.8.0"
+BINARY_VERSION_OUTPUT = "sonar-local v0.8.0"
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_BINARY_BYTES = 128 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 120
@@ -27,7 +27,7 @@ VERSION_CHECK_TIMEOUT_SECONDS = 30
 EXIT_UNAVAILABLE = 3
 USAGE = """Usage: sonar-local [options]
 
-Thin wrapper for the pinned ci-reporting sonar-local v0.7.0 CLI.
+Thin wrapper for the pinned ci-reporting sonar-local v0.8.0 CLI.
 Default mode is read-only local preflight; --submit explicitly authorizes
 uploading repository source and coverage/analysis data to SonarCloud.
 
@@ -65,38 +65,38 @@ class ReleaseAsset:
 RELEASE_ASSETS: dict[str, ReleaseAsset] = {
     "linux-amd64": ReleaseAsset(
         platform="linux-amd64",
-        archive_name="sonar-local-v0.7.0-linux-amd64.tar.gz",
-        archive_sha256="23124c57f95a35481383629581b7bc206b70e9727e1ec24151bfa2bd515c1fe8",
+        archive_name="sonar-local-v0.8.0-linux-amd64.tar.gz",
+        archive_sha256="7948b54928885cb61571b55f2a12c096b4c0c67f594a87d6fe093a4c9a7ee13f",
         binary_name="sonar-local",
-        binary_sha256="f79ae335b2e6da643b601d1f9e35c61866408b8224d672d3d52a723168ee205a",
+        binary_sha256="6fb1553a6dc9e8469beaa599bd08bda69cb5b3831cfc2cc03a964efeeba39919",
     ),
     "linux-arm64": ReleaseAsset(
         platform="linux-arm64",
-        archive_name="sonar-local-v0.7.0-linux-arm64.tar.gz",
-        archive_sha256="97bf9e67d978b6ada3ebefd97ec0fac41b1721fcc6b88a322896fe54341c0d52",
+        archive_name="sonar-local-v0.8.0-linux-arm64.tar.gz",
+        archive_sha256="c0854a350f644fa80c4dd49dfe3210965f38068922790d466191623429028d71",
         binary_name="sonar-local",
-        binary_sha256="c49bec244d4afe361683c91b317b0ec3b8191ab21c474961f83f437ea64f1c20",
+        binary_sha256="4dd5b1d496f1208e3cf5b98cc37d7bf80650465cab39cd2700ec19d40ada5011",
     ),
     "darwin-amd64": ReleaseAsset(
         platform="darwin-amd64",
-        archive_name="sonar-local-v0.7.0-darwin-amd64.tar.gz",
-        archive_sha256="c888d1705acfbff2cadd953c701f8190f0a2bd032c8253bc4c315ab9e42a97be",
+        archive_name="sonar-local-v0.8.0-darwin-amd64.tar.gz",
+        archive_sha256="79d55cd12e7fb8ac4cb6902f3706dd12dd8b03433acbd65803973809314721c8",
         binary_name="sonar-local",
-        binary_sha256="75ffa9d7ae11b8215379b7a5f86ded8b12462168e55dc0e2f65a4459c1c56bd0",
+        binary_sha256="9205adcbbf94b99402afe4a539d7b257a6b7284de0d40bfe6c1194f78d51c9d6",
     ),
     "darwin-arm64": ReleaseAsset(
         platform="darwin-arm64",
-        archive_name="sonar-local-v0.7.0-darwin-arm64.tar.gz",
-        archive_sha256="376275ebfdadfa19b8e9d3a63057625afd453a12dad6696b79a7a668d8cc0351",
+        archive_name="sonar-local-v0.8.0-darwin-arm64.tar.gz",
+        archive_sha256="587ec9f8b69b381bedc3b9ed34da3015b6bd4cc8f52b1ec69614734991fae62e",
         binary_name="sonar-local",
-        binary_sha256="89db9c928c2aaf2bd6b495cc24a86fd2ebd7ed352b65c4c4ebdc1ccd6654789e",
+        binary_sha256="87e7cab8d77536ced6d6c34b75c2539babe34377b8e7276733351e750be1351c",
     ),
     "windows-amd64": ReleaseAsset(
         platform="windows-amd64",
-        archive_name="sonar-local-v0.7.0-windows-amd64.tar.gz",
-        archive_sha256="f33942068cc95fe6a45c111246e77afa4e00b631c1b4373ece09c00b6c0d8416",
+        archive_name="sonar-local-v0.8.0-windows-amd64.tar.gz",
+        archive_sha256="6a95cfa0f8d6c527a242c19aa1087aa99ffd3a0bd21615111220d827a27eb3ad",
         binary_name="sonar-local.exe",
-        binary_sha256="f8acd8f7d54a0d091f6b4f55f64078592929be85866d9ed2e0061489e3ffb746",
+        binary_sha256="1778d58cda5015c4f3826ac20323920043268fdece52663d6dafdbc34e17d5f3",
     ),
 }
 
@@ -366,6 +366,6 @@ def configure_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
         "sonar-local",
         help="Run the pinned shared sonar-local preflight/submission CLI",
-        description="Thin wrapper around the pinned ci-reporting sonar-local v0.7.0 CLI.",
+        description="Thin wrapper around the pinned ci-reporting sonar-local v0.8.0 CLI.",
     )
     parser.set_defaults(func=lambda _args: 0)
