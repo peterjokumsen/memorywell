@@ -12,9 +12,14 @@ import (
 )
 
 const (
-	storageCORSRuleMaxAge = "600"
-	flagAllowedOrigins    = "--allowed-origins"
-	flagResourceGroup     = "--resource-group"
+	storageCORSRuleMaxAge    = "600"
+	flagAllowedOrigins       = "--allowed-origins"
+	flagResourceGroup        = "--resource-group"
+	cliAccountName           = "--account-name"
+	cliFunctionApp           = "functionapp"
+	cliCORS                  = "cors"
+	cliBlobServiceProperties = "blob-service-properties"
+	cliBlobCORSRule          = "cors-rule"
 )
 
 type functionAppCORS struct {
@@ -59,7 +64,7 @@ func (o *Options) ensureFunctionAppPlatformCORS(
 	}
 	if !current.SupportCredentials {
 		if result := o.Az.Run(ctx, az.AZ(
-			"functionapp", "cors", "credentials",
+			cliFunctionApp, cliCORS, "credentials",
 			flagName, name, flagResourceGroup, o.Config.RGName,
 			"--enable", "true",
 		)); result.ExitCode != 0 {
@@ -69,7 +74,7 @@ func (o *Options) ensureFunctionAppPlatformCORS(
 	}
 	missing := missingOrigins(origins, current.AllowedOrigins)
 	if len(missing) > 0 {
-		args := []string{"functionapp", "cors", "add", flagName, name, flagResourceGroup, o.Config.RGName, flagAllowedOrigins}
+		args := []string{cliFunctionApp, cliCORS, "add", flagName, name, flagResourceGroup, o.Config.RGName, flagAllowedOrigins}
 		args = append(args, missing...)
 		if result := o.Az.Run(ctx, az.AZ(args...)); result.ExitCode != 0 {
 			return fmt.Errorf("could not add BFF platform CORS origins: %s", strings.TrimSpace(result.Stderr))
@@ -78,7 +83,7 @@ func (o *Options) ensureFunctionAppPlatformCORS(
 	}
 	extra := missingOrigins(current.AllowedOrigins, origins)
 	if len(extra) > 0 {
-		args := []string{"functionapp", "cors", "remove", flagName, name, flagResourceGroup, o.Config.RGName, flagAllowedOrigins}
+		args := []string{cliFunctionApp, cliCORS, "remove", flagName, name, flagResourceGroup, o.Config.RGName, flagAllowedOrigins}
 		args = append(args, extra...)
 		if result := o.Az.Run(ctx, az.AZ(args...)); result.ExitCode != 0 {
 			return fmt.Errorf("could not remove obsolete BFF platform CORS origins: %s", strings.TrimSpace(result.Stderr))
@@ -90,7 +95,7 @@ func (o *Options) ensureFunctionAppPlatformCORS(
 
 func (o *Options) readFunctionAppCORS(ctx context.Context, name string) (functionAppCORS, error) {
 	result := o.Az.Capture(ctx, az.AZ(
-		"functionapp", "cors", "show",
+		cliFunctionApp, cliCORS, "show",
 		flagName, name, flagResourceGroup, o.Config.RGName, "-o", "json",
 	), false)
 	if result.ExitCode != 0 {
@@ -130,14 +135,14 @@ func (o *Options) ensureStorageBlobCORS(
 		return nil
 	}
 	if result := o.Az.Run(ctx, az.AZ(
-		"storage", "account", "blob-service-properties", "cors-rule", "clear",
-		"--account-name", account, flagResourceGroup, o.Config.RGName,
+		"storage", "account", cliBlobServiceProperties, cliBlobCORSRule, "clear",
+		cliAccountName, account, flagResourceGroup, o.Config.RGName,
 	)); result.ExitCode != 0 {
 		return fmt.Errorf("could not clear storage blob CORS rules: %s", strings.TrimSpace(result.Stderr))
 	}
 	args := []string{
-		"storage", "account", "blob-service-properties", "cors-rule", "add",
-		"--account-name", account, flagResourceGroup, o.Config.RGName,
+		"storage", "account", cliBlobServiceProperties, cliBlobCORSRule, "add",
+		cliAccountName, account, flagResourceGroup, o.Config.RGName,
 		flagAllowedOrigins,
 	}
 	args = append(args, desired.AllowedOrigins...)
@@ -154,8 +159,8 @@ func (o *Options) ensureStorageBlobCORS(
 
 func (o *Options) readStorageBlobCORS(ctx context.Context, account string) ([]storageCORSRule, error) {
 	result := o.Az.Capture(ctx, az.AZ(
-		"storage", "account", "blob-service-properties", "cors-rule", "list",
-		"--account-name", account, flagResourceGroup, o.Config.RGName, "-o", "json",
+		"storage", "account", cliBlobServiceProperties, cliBlobCORSRule, "list",
+		cliAccountName, account, flagResourceGroup, o.Config.RGName, "-o", "json",
 	), false)
 	if result.ExitCode != 0 {
 		return nil, fmt.Errorf("could not read storage blob CORS rules: %s", strings.TrimSpace(result.Stderr))
