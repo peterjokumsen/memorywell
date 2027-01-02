@@ -229,6 +229,12 @@ func (o *Options) reconcileRuntimeAfterInfrastructure(ctx context.Context) int {
 		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
 		return 1
 	}
+	if err := o.reconcileCORSSurfaces(ctx, outputs, corsOrigins); err != nil {
+		o.Log.Error(runtimeReconcileLogPrefix + err.Error())
+		o.failOperation(phaseFunctions, "", opReconcileRuntime, "CORS surface reconciliation failed")
+		o.failPhase(phaseFunctions, 1, runtimeReconcileFailure)
+		return 1
+	}
 	o.updateRuntimeOutputs(outputs, endpoints, corsOrigins, mcpResourceURL)
 	if err := o.saveOutputs(outputs); err != nil {
 		o.failOperation(phaseFunctions, "", opReconcileRuntime, "saving runtime configuration outputs failed")
