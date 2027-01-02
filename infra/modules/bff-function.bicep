@@ -22,6 +22,7 @@ param integrationAllowedScopes string = ''
 param integrationAllowedClientIds string = ''
 param functionsSubnetId string = ''
 param enableDevSyntheticUsers bool = false
+var corsAllowedOriginsList = empty(trim(corsAllowedOrigins)) ? [] : split(corsAllowedOrigins, ',')
 
 var devSyntheticGuard = enableDevSyntheticUsers && inputs.global.environment != 'dev'
   ? fail('enableDevSyntheticUsers is only allowed for the dev disposable/synthetic profile.')
@@ -118,6 +119,10 @@ resource app 'Microsoft.Web/sites@2023-12-01' = {
       minTlsVersion: '1.2'
       publicNetworkAccess: 'Enabled'
       appSettings: concat(baseAppSettings, appInsightsAppSettings)
+      cors: {
+        allowedOrigins: corsAllowedOriginsList
+        supportCredentials: true
+      }
     }
     functionAppConfig: {
       runtime: {

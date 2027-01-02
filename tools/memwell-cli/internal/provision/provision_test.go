@@ -51,6 +51,14 @@ func provisioningHandler(cmd az.Command) az.Result {
 		return az.Result{}
 	case strings.Contains(joined, "ad signed-in-user"):
 		return az.Result{Stdout: "user-oid\n"}
+	case strings.Contains(joined, "functionapp cors show"):
+		return az.Result{Stdout: `{"allowedOrigins":[],"supportCredentials":false}`}
+	case strings.Contains(joined, "functionapp cors"):
+		return az.Result{}
+	case strings.Contains(joined, "blob-service-properties cors-rule list"):
+		return az.Result{Stdout: "[]"}
+	case strings.Contains(joined, "blob-service-properties cors-rule"):
+		return az.Result{}
 	case strings.Contains(joined, "role assignment"):
 		return az.Result{}
 	case strings.Contains(joined, "deployment sub list"):

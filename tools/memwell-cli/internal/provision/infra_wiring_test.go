@@ -88,6 +88,9 @@ func TestRetiredInfrastructureIsAbsentFromTargetTemplates(t *testing.T) {
 		"INTEGRATION_ALLOWED_SCOPES",
 		"INTEGRATION_ALLOWED_CLIENT_IDS",
 		"DEV_SYNTHETIC_USERS_ENABLED",
+		"cors: {",
+		"allowedOrigins: corsAllowedOriginsList",
+		"supportCredentials: true",
 	} {
 		if !strings.Contains(bff, expected) {
 			t.Errorf("bff-function.bicep missing setting %s", expected)

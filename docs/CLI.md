@@ -71,11 +71,12 @@ order:
    functions/BFF/SWA) without publishing yet.
 4. Discover authoritative SWA and BFF endpoints from verified deployment
    outputs (never guessed hostnames), reconcile backend CORS/runtime settings
-   through targeted app-setting updates, and—when `--reconcile-identity` is
-   explicit—reconcile SPA redirect/logout URLs and identity outputs before
-   publishing. Exact managed SWA origins are tracked; obsolete managed origins
-   are removed while explicitly approved origins and owner URLs are preserved,
-   never wildcarded.
+   through targeted app-setting updates, BFF platform CORS (with credential
+   support) and Storage `$web` blob CORS for cross-origin MFE remotes, and—when
+   `--reconcile-identity` is explicit—reconcile SPA redirect/logout URLs and
+   identity outputs before publishing. Exact managed SWA origins are tracked;
+   obsolete managed origins are removed while explicitly approved origins and
+   owner URLs are preserved, never wildcarded.
 5. Reload refreshed identity/runtime outputs, publish BFF and web artifacts
    with the reconciled runtime configuration, optionally bootstrap the initial
    owner (`--initial-owner-provider` + `--initial-owner-user-id`), then validate

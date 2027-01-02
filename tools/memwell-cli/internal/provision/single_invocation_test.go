@@ -3,9 +3,11 @@ package provision
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -54,14 +56,17 @@ func (e *orderedEvents) count(substr string) int {
 }
 
 type orderedProvisionHarness struct {
-	opts        Options
-	buf         *bytes.Buffer
-	events      *orderedEvents
-	settingsMu  sync.Mutex
-	settings    map[string]string
-	webURL      string
-	fqdn        string
-	deployments []az.Command
+	opts              Options
+	buf               *bytes.Buffer
+	events            *orderedEvents
+	settingsMu        sync.Mutex
+	settings          map[string]string
+	platformCORS      []string
+	platformCORSCreds bool
+	storageCORS       []storageCORSRule
+	webURL            string
+	fqdn              string
+	deployments       []az.Command
 }
 
 func newOrderedProvisionHarness(t *testing.T, webURL, fqdn string) *orderedProvisionHarness {
@@ -109,6 +114,72 @@ func newOrderedProvisionHarness(t *testing.T, webURL, fqdn string) *orderedProvi
 func (h *orderedProvisionHarness) azHandler(cmd az.Command) az.Result {
 	joined := strings.Join(cmd.Args, " ")
 	switch {
+	case strings.Contains(joined, "functionapp cors show"):
+		h.settingsMu.Lock()
+		origins := append([]string{}, h.platformCORS...)
+		creds := h.platformCORSCreds
+		h.settingsMu.Unlock()
+		h.events.add("platformcors:show")
+		if origins == nil {
+			origins = []string{}
+		}
+		raw, _ := json.Marshal(functionAppCORS{AllowedOrigins: origins, SupportCredentials: creds})
+		return az.Result{Stdout: string(raw)}
+	case strings.Contains(joined, "functionapp cors credentials"):
+		h.settingsMu.Lock()
+		h.platformCORSCreds = flagValue(cmd.Args, "--enable") == "true"
+		h.settingsMu.Unlock()
+		h.events.add("platformcors:credentials")
+		return az.Result{}
+	case strings.Contains(joined, "functionapp cors add"):
+		h.settingsMu.Lock()
+		h.platformCORS = appendUniqueStrings(h.platformCORS, flagValues(cmd.Args, "--allowed-origins")...)
+		h.settingsMu.Unlock()
+		h.events.add("platformcors:add")
+		return az.Result{}
+	case strings.Contains(joined, "functionapp cors remove"):
+		remove := normalizeStringSet(flagValues(cmd.Args, "--allowed-origins"))
+		h.settingsMu.Lock()
+		kept := h.platformCORS[:0]
+		for _, origin := range h.platformCORS {
+			if !remove[strings.ToLower(strings.TrimSpace(origin))] {
+				kept = append(kept, origin)
+			}
+		}
+		h.platformCORS = kept
+		h.settingsMu.Unlock()
+		h.events.add("platformcors:remove")
+		return az.Result{}
+	case strings.Contains(joined, "blob-service-properties cors-rule list"):
+		h.settingsMu.Lock()
+		rules := append([]storageCORSRule{}, h.storageCORS...)
+		h.settingsMu.Unlock()
+		h.events.add("storagecors:list")
+		if rules == nil {
+			rules = []storageCORSRule{}
+		}
+		raw, _ := json.Marshal(rules)
+		return az.Result{Stdout: string(raw)}
+	case strings.Contains(joined, "blob-service-properties cors-rule clear"):
+		h.settingsMu.Lock()
+		h.storageCORS = nil
+		h.settingsMu.Unlock()
+		h.events.add("storagecors:clear")
+		return az.Result{}
+	case strings.Contains(joined, "blob-service-properties cors-rule add"):
+		maxAge, _ := strconv.Atoi(flagValue(cmd.Args, "--max-age"))
+		rule := storageCORSRule{
+			AllowedOrigins:  flagValues(cmd.Args, "--allowed-origins"),
+			AllowedMethods:  flagValues(cmd.Args, "--allowed-methods"),
+			AllowedHeaders:  flagValues(cmd.Args, "--allowed-headers"),
+			ExposedHeaders:  flagValues(cmd.Args, "--exposed-headers"),
+			MaxAgeInSeconds: maxAge,
+		}
+		h.settingsMu.Lock()
+		h.storageCORS = append(h.storageCORS, rule)
+		h.settingsMu.Unlock()
+		h.events.add("storagecors:add")
+		return az.Result{}
 	case strings.Contains(joined, "functionapp config appsettings list"):
 		h.settingsMu.Lock()
 		defer h.settingsMu.Unlock()
@@ -160,6 +231,51 @@ func (h *orderedProvisionHarness) azHandler(cmd az.Command) az.Result {
 
 func (h *orderedProvisionHarness) deploymentArgs() []az.Command {
 	return h.deployments
+}
+
+func flagValues(args []string, flag string) []string {
+	start := -1
+	for i, arg := range args {
+		if arg == flag {
+			start = i + 1
+			break
+		}
+	}
+	if start < 0 {
+		return nil
+	}
+	var values []string
+	for _, arg := range args[start:] {
+		if strings.HasPrefix(arg, "--") {
+			break
+		}
+		values = append(values, arg)
+	}
+	return values
+}
+
+func normalizeStringSet(values []string) map[string]bool {
+	result := map[string]bool{}
+	for _, value := range values {
+		normalized := strings.ToLower(strings.TrimSpace(value))
+		if normalized != "" {
+			result[normalized] = true
+		}
+	}
+	return result
+}
+
+func appendUniqueStrings(existing []string, additions ...string) []string {
+	seen := normalizeStringSet(existing)
+	for _, value := range additions {
+		normalized := strings.ToLower(strings.TrimSpace(value))
+		if normalized == "" || seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		existing = append(existing, value)
+	}
+	return existing
 }
 
 func (h *orderedProvisionHarness) writeIdentityOutputs(t *testing.T, values map[string]any) {
@@ -698,6 +814,121 @@ func TestDesiredCORSOriginsRejectsWildcardsAndPreservesExplicitOrigins(t *testin
 	emptyOpts := Options{Lookup: func(string) string { return "" }}
 	if _, err := emptyOpts.explicitCORSOrigins(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRuntimeReconciliationConfiguresPlatformAndStorageCORS(t *testing.T) {
+	h := newOrderedProvisionHarness(t, "https://web-mw-dev.azurestaticapps.net/", "bff-mw-dev.azurewebsites.net")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://custom.example,http://localhost:4200")
+	outputs := &config.Outputs{
+		Foundation: map[string]any{"storageAccountName": "stmwdev"},
+		Functions:  map[string]any{"webAppUrl": "https://web-mw-dev.azurestaticapps.net/"},
+		BFF: map[string]any{
+			"functionAppName": "bff-mw-dev",
+			"functionAppFqdn": "bff-mw-dev.azurewebsites.net",
+		},
+		Identity: map[string]any{
+			"environment": "dev", "baseName": "mw", "subscriptionId": "sub",
+			"tenantId": "tenant", "apiClientId": "api", "spaClientId": "spa",
+			"issuer": "https://tenant.ciamlogin.com/tenant/v2.0",
+		},
+	}
+	outputs.SetProvenance(h.opts.Config)
+	if err := outputs.Save(h.opts.Config.OutputsPath()); err != nil {
+		t.Fatal(err)
+	}
+	h.platformCORS = []string{"https://web-old.azurestaticapps.net", "https://custom.example"}
+	h.platformCORSCreds = false
+	h.storageCORS = []storageCORSRule{{AllowedOrigins: []string{"https://web-old.azurestaticapps.net"}}}
+	wantOrigins := []string{
+		"https://custom.example",
+		"http://localhost:4200",
+		"https://web-mw-dev.azurestaticapps.net",
+	}
+	if code := h.opts.reconcileRuntimeAfterInfrastructure(context.Background()); code != 0 {
+		t.Fatalf("code = %d\n%s", code, h.buf.String())
+	}
+	h.settingsMu.Lock()
+	platform := append([]string{}, h.platformCORS...)
+	creds := h.platformCORSCreds
+	storageRules := append([]storageCORSRule{}, h.storageCORS...)
+	h.settingsMu.Unlock()
+	if !creds {
+		t.Fatal("platform CORS credentials were not enabled")
+	}
+	if !stringSetEqual(platform, wantOrigins) {
+		t.Fatalf("platform CORS = %v, want %v", platform, wantOrigins)
+	}
+	for _, event := range []string{"platformcors:credentials", "platformcors:add", "platformcors:remove", "storagecors:clear", "storagecors:add"} {
+		if h.events.count(event) != 1 {
+			t.Errorf("event %s count = %d, want 1 (events=%v)", event, h.events.count(event), h.events.all())
+		}
+	}
+	if len(storageRules) != 1 {
+		t.Fatalf("storage CORS rules = %#v", storageRules)
+	}
+	rule := storageRules[0]
+	if !stringSetEqual(rule.AllowedOrigins, wantOrigins) ||
+		!stringSetEqual(rule.AllowedMethods, []string{"GET", "HEAD", "OPTIONS"}) ||
+		!stringSetEqual(rule.AllowedHeaders, []string{"Content-Type", "Authorization", "Range"}) ||
+		len(rule.ExposedHeaders) != 0 || rule.MaxAgeInSeconds != 600 {
+		t.Fatalf("storage CORS rule = %#v", rule)
+	}
+
+	h.events = &orderedEvents{}
+	if code := h.opts.reconcileRuntimeAfterInfrastructure(context.Background()); code != 0 {
+		t.Fatalf("idempotent code = %d\n%s", code, h.buf.String())
+	}
+	for _, event := range []string{"platformcors:credentials", "platformcors:add", "platformcors:remove", "storagecors:clear", "storagecors:add"} {
+		if h.events.count(event) != 0 {
+			t.Errorf("idempotent retry repeated %s: %v", event, h.events.all())
+		}
+	}
+}
+
+func TestRuntimeReconciliationFailsClosedOnCORSErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		command string
+		result  az.Result
+		want    string
+	}{
+		{name: "platform show failure", command: "functionapp cors show", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not read BFF platform CORS"},
+		{name: "platform show malformed", command: "functionapp cors show", result: az.Result{Stdout: "{bad"}, want: "parse BFF platform CORS"},
+		{name: "platform credentials failure", command: "functionapp cors credentials", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not enable BFF platform CORS credentials"},
+		{name: "platform add failure", command: "functionapp cors add", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not add BFF platform CORS origins"},
+		{name: "platform remove failure", command: "functionapp cors remove", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not remove obsolete BFF platform CORS origins"},
+		{name: "storage list failure", command: "cors-rule list", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not read storage blob CORS rules"},
+		{name: "storage list malformed", command: "cors-rule list", result: az.Result{Stdout: "{bad"}, want: "parse storage blob CORS rules"},
+		{name: "storage clear failure", command: "cors-rule clear", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not clear storage blob CORS rules"},
+		{name: "storage add failure", command: "cors-rule add", result: az.Result{ExitCode: 1, Stderr: "denied"}, want: "could not add storage blob CORS rule"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newOrderedProvisionHarness(t, "https://web-mw-dev.azurestaticapps.net/", "bff-mw-dev.azurewebsites.net")
+			outputs := &config.Outputs{
+				Foundation: map[string]any{"storageAccountName": "stmwdev"},
+				Functions:  map[string]any{"webAppUrl": "https://web-mw-dev.azurestaticapps.net/"},
+				BFF:        map[string]any{"functionAppName": "bff-mw-dev", "functionAppFqdn": "bff-mw-dev.azurewebsites.net"},
+			}
+			outputs.SetProvenance(h.opts.Config)
+			if err := outputs.Save(h.opts.Config.OutputsPath()); err != nil {
+				t.Fatal(err)
+			}
+			h.platformCORS = []string{"https://web-old.azurestaticapps.net"}
+			h.opts.Az = &az.Fake{Handler: func(cmd az.Command) az.Result {
+				if strings.Contains(strings.Join(cmd.Args, " "), tc.command) {
+					return tc.result
+				}
+				return h.azHandler(cmd)
+			}}
+			if code := h.opts.reconcileRuntimeAfterInfrastructure(context.Background()); code != 1 {
+				t.Fatalf("code = %d, want 1\n%s", code, h.buf.String())
+			}
+			if !strings.Contains(h.buf.String(), tc.want) {
+				t.Fatalf("output missing %q: %s", tc.want, h.buf.String())
+			}
+		})
 	}
 }
 
